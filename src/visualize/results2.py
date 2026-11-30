@@ -188,7 +188,7 @@ def arm_trajectories(rows: list[dict], arms: pd.DataFrame, *, title: str):
     """Rows: the given panels (each a curve frame, x column and y label); columns: model. One line
     per arm, coloured and styled by ``arms`` (``arm_styles``)."""
     rows = [r for r in rows if not _empty(r.get("curves"))]
-    if not rows or _empty(arms):
+    if not rows or _empty(arms) or all(r["curves"].slug.eq("reference").all() for r in rows):
         return None
     models = _models(pd.concat([r["curves"] for r in rows]))
     same_x = len({r["x"] for r in rows}) == 1
@@ -268,15 +268,18 @@ def table_gains(gains: pd.DataFrame, seeds: pd.DataFrame | None = None, *, track
         ax.axvline(sub.gain.mean(), color=color, linestyle="--", linewidth=0.9)
         _zero(ax, "x")
         ax.set_title(model)
-        ax.xaxis.set_major_locator(MaxNLocator(nbins=3))
-        ax.set_xlabel(f"Δ {SCORE[track]}")
+        ax.xaxis.set_major_locator(MaxNLocator(nbins=2, min_n_ticks=2))
+        ax.xaxis.set_major_formatter(lambda value, _: f"{1000 * value:g}")
         ax.grid(axis="x", alpha=0.25)
-    axes[0, 0].set_yticks(range(len(order)), [display_name(t) for t in order])
+    axes[0, 0].set_yticks(range(len(order)),
+                          [style.table_axis_label(t).removesuffix(" (LGD)") for t in order])
+    for ax in axes[0]:
+        ax.set_xlabel(f"Δ {SCORE[track]} × 10³")
     axes[0, 0].set_ylim(-0.7, len(order) - 0.3)
     ref = style.COLORS["mean"]
     if has_seeds:
-        _proxy_point(axes[0, 0], "Seed 42; all seeds exceed their range", color=ref, s=style.POINT_SIZE)
-        _proxy_point(axes[0, 0], "Seed 42; within seed range", facecolors=style.HOLLOW_FACE, edgecolors=ref,
+        _proxy_point(axes[0, 0], "Consistent beyond seed spread", color=ref, s=style.POINT_SIZE)
+        _proxy_point(axes[0, 0], "Other seed patterns", facecolors=style.HOLLOW_FACE, edgecolors=ref,
                      s=style.POINT_SIZE)
         _proxy_line(axes[0, 0], f"Range over seeds {_seed_text()}", color=ref, linewidth=style.TABLE_CURVE_LINE * 1.6)
     else:
@@ -337,8 +340,9 @@ def primary_forest(primary: pd.DataFrame, retention: pd.DataFrame | None = None,
         ax.set_ylim(len(models) - 0.5, -0.5)
         ax.set_title(f"{TRACK_NAME[track]}: {OUTCOME_LABELS.get(metric, METRIC_LABELS.get(metric, metric))}")
         ax.xaxis.set_major_locator(MaxNLocator(nbins=3))
+        ax.xaxis.set_major_formatter(lambda value, _: f"{1000 * value:g}")
         ax.grid(axis="x", alpha=0.25)
-        ax.set_xlabel("Improvement")
+        ax.set_xlabel("Gain × 10³")
     ref = style.COLORS["mean"]
     _proxy_point(axes[0, 0], "Held-out credit tables (*: Holm-adjusted p < 0.05)", color=ref, s=style.POINT_SIZE)
     if hollow:
@@ -355,6 +359,37 @@ def primary_forest(primary: pd.DataFrame, retention: pd.DataFrame | None = None,
 
 ADAPTATION_ROWS = (("cpt_change", "CPT − original"), ("finetune_change", "FT − original"),
                    ("cpt_after_finetune", "CPT+FT − FT"))
+
+
+def precision_effect(paired: pd.DataFrame, *, title: str):
+    """Equal-table credit gains at the two matched policies, with a common scale within task."""
+    if _empty(paired):
+        return None
+    summary = (paired.groupby(["track", "model", "policy"])
+               .agg(reference=("gain_reference", "mean"), alternative=("gain_alternative", "mean"),
+                    tables=("test_dataset_id", "nunique")).reset_index())
+    tracks = [track for track in TRACKS if track in set(summary.track)]
+    models = _models(summary)
+    fig, axes = plt.subplots(1, len(tracks), squeeze=False, sharey=True, figsize=style.figsize(style.WIDTH_FULL, 0.42))
+    for ax, track in zip(axes[0], tracks):
+        for row in summary[summary.track == track].itertuples():
+            y = models.index(row.model)
+            color = style.model_color(row.model)
+            ax.plot([row.reference, row.alternative], [y, y], color=color, linewidth=style.INTERVAL_LINE)
+            ax.scatter(row.reference, y, s=style.POINT_SIZE, facecolors=style.HOLLOW_FACE, edgecolors=color, zorder=3)
+            ax.scatter(row.alternative, y, s=style.POINT_SIZE, color=color, marker=style.CONTRAST_MARKER, zorder=3)
+        _zero(ax, "x")
+        ax.set_yticks(range(len(models)), models)
+        ax.set_ylim(len(models) - 0.5, -0.5)
+        ax.set_title(TRACK_NAME[track])
+        ax.set_xlabel(f"Change in {SCORE[track]}")
+        ax.xaxis.set_major_locator(MaxNLocator(nbins=4))
+    ink = style.COLORS["mean"]
+    _proxy_point(axes[0, 0], "E1 (FP16)", edgecolors=ink, facecolors=style.HOLLOW_FACE, s=style.POINT_SIZE)
+    _proxy_point(axes[0, 0], "E3 (BF16 or FP32)", marker=style.CONTRAST_MARKER, color=ink, s=style.POINT_SIZE)
+    axes[0, 0].legend()
+    fig.suptitle(title)
+    return _report(fig, precision_means=summary)
 
 
 def adaptation_by_size(table: pd.DataFrame, *, title: str):
@@ -743,7 +778,7 @@ def gain_vs_properties(merged: pd.DataFrame, *, track: str, title: str, properti
                   if p in merged and merged[p].notna().any()]
     if not properties:
         return None
-    columns = 2 if len(properties) <= 4 else 3
+    columns = 3 if len(properties) == 3 or len(properties) > 4 else min(2, len(properties))
     nrows = int(np.ceil(len(properties) / columns))
     fig, axes = plt.subplots(nrows, columns, sharey=True, squeeze=False,
                              figsize=(style.WIDTH_FULL, _height(nrows, style.ROW_HEIGHT * 1.25)))

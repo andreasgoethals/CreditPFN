@@ -101,7 +101,7 @@ def plot_corpus_overview(data: pd.DataFrame, partitions: pd.DataFrame) -> list[P
         for row in block.itertuples():
             ypos.append(y)
             part_label = f"P{int(row.partition)}" if pd.notna(row.partition) else "P?"
-            labels.append(f"{row.dataset_id} · {part_label}")
+            labels.append(f"{style.table_axis_label(row.dataset_id)} · {part_label}")
             rows.append(row)
             y -= 1
         y -= 0.6
@@ -244,13 +244,14 @@ def plot_exposure(data: pd.DataFrame) -> list[Page]:
                         textcoords="offset points", va="center", fontsize=style.ANNOTATION_SIZE,
                         color=style.color("improvement" if ratio > 1 else "deterioration" if ratio < 1
                                           else "reference"))
-        ax.set_yticks(y, [f"{r.dataset_id} ({r.rows:,.0f})" for r in group.itertuples()])
+        ax.set_yticks(y, [f"{style.table_axis_label(r.dataset_id)} ({r.rows:,.0f})"
+                          for r in group.itertuples()])
         ax.invert_yaxis()
         ax.set_xlim(0, maximum * style.EXPOSURE_LIMIT_FACTOR)
         ax.set_title(f"{track.upper()} tables")
         ax.grid(axis="x", alpha=0.25)
     cap = int(data.illustrative_row_cap.iloc[0])
-    axes[-1, 0].set_xlabel(f"Share of optimizer updates (chunks of {cap:,} rows)")
+    axes[-1, 0].set_xlabel("Share of optimizer updates")
     axes[0, 0].legend()
     fig.suptitle("Share of updates per table: one sample versus full pass")
     return [Page("planned_exposure", fig,

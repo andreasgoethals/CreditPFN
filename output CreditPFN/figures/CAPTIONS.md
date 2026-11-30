@@ -11,7 +11,25 @@ PDFs use the Springer LNCS text width (122 mm) or the side-by-side width (58 mm)
 
 ## appendix/01_rq1_results
 
-_No figures produced._
+**[appendix__01_rq1_results__01_primary_endpoint](appendix/appendix__01_rq1_results__01_primary_endpoint.pdf)** — `primary_endpoint` — Pre-specified comparison: CPT (E1) against the original model
+
+Public evaluation covers all 17 PD tables and three of the eight LGD tables. Both tasks reuse their trained checkpoints. Five-fold improvement of the reference CPT model (E1, seed 42) over the original model, per base model (rows) and pre-specified outcome (panels): AUC and Brier score for PD, R² and CRPS for LGD, oriented so that positive is better (a decrease in Brier score and CRPS counts as positive). Filled: equal-table mean over the held-out credit tables; hollow: over non-credit TabArena retention tables for AUC, Brier score and R². Credit LGD shares one loss-fraction scale; non-credit regression CRPS has a different physical unit per target. Only tables with five finite paired folds contribute. Planned pools: 17 PD, 3 LGD and 19 binary, 12 regression retention tables. Squares: credit CPT (E1) minus CPT with the same recipe on the matched non-credit twins of the training tables (E4), on the held-out credit tables and identical rows. Lines: 95% percentile intervals of a hierarchical bootstrap that resamples tables and, within each, its five folds (2,000 draws). Asterisk: Holm-adjusted bootstrap p < 0.05 over the 16 comparisons (tasks × outcomes × models).
+
+**[appendix__01_rq1_results__02_pd_reference_tables](appendix/appendix__01_rq1_results__02_pd_reference_tables.pdf)** — `pd_reference_tables` — PD: Effect of CPT per held-out credit table (E1, E2)
+
+PD. Public evaluation covers all 17 PD tables and three of the eight LGD tables. Both tasks reuse their trained checkpoints. Five-fold change of AUC from continued pretraining with the reference recipe, per held-out credit table (rows) and base model (columns): CPT minus the original model on identical context and test rows, averaged over the five outer folds (seed 42, E1). Horizontal lines span the changes of seeds 42, 43 and 44 (E1, E2); a filled marker means all three seeds agree in sign and the smallest absolute change exceeds their range. The dashed line is the equal-table mean of seed 42. Only tables with all five paired folds are shown; horizontal scales differ between panels. A unit on the horizontal axis equals 0.001 in the score. The accompanying table gives full dataset names.
+
+**[appendix__01_rq1_results__03_lgd_reference_tables](appendix/appendix__01_rq1_results__03_lgd_reference_tables.pdf)** — `lgd_reference_tables` — LGD: Effect of CPT per held-out credit table (E1, E2)
+
+LGD. Public evaluation covers all 17 PD tables and three of the eight LGD tables. Both tasks reuse their trained checkpoints. Five-fold change of R² from continued pretraining with the reference recipe, per held-out credit table (rows) and base model (columns): CPT minus the original model on identical context and test rows, averaged over the five outer folds (seed 42, E1). Horizontal lines span the changes of seeds 42, 43 and 44 (E1, E2); a filled marker means all three seeds agree in sign and the smallest absolute change exceeds their range. The dashed line is the equal-table mean of seed 42. Only tables with all five paired folds are shown; horizontal scales differ between panels. A unit on the horizontal axis equals 0.001 in the score. The accompanying table gives full dataset names.
+
+**[appendix__01_rq1_results__04_precision_transfer](appendix/appendix__01_rq1_results__04_precision_transfer.pdf)** — `precision_transfer` — Does the training precision change transfer?
+
+Public evaluation covers all 17 PD tables and three of the eight LGD tables. Both tasks reuse their trained checkpoints. Change from the original model on held-out credit tables under two training policies at seed 42. Circles show E1 with FP16. Squares show E3 with BF16 for TabPFN v2.6 and v3 or FP32 for TabICLv2. Each point is an equally weighted mean of five-fold table means. Each line connects estimates for the same model on the same tables. PD uses AUC and LGD uses R². Positive values indicate improved predictions.
+
+**[appendix__01_rq1_results__05_target_finetune](appendix/appendix__01_rq1_results__05_target_finetune.pdf)** — `target_finetune` — Continued pretraining, target fine-tuning and both, by table size (E5)
+
+Public evaluation covers all 17 PD tables and three of the eight LGD tables. Both tasks reuse their trained checkpoints. Five-fold change per held-out credit table and base model (colour) against the table's labelled context rows (the fold's training rows after a 20% validation split; log scale), for the three choices of E5 (rows): continued pretraining alone (CPT, E1) against the original model; the original model fine-tuned on the fold's training rows (FT) against the original model; and the CPT model fine-tuned the same way (CPT+FT) against FT. Fine-tuning uses the upstream fine-tuners with the learning rate chosen from 1e-6, 1e-5 and 6.5e-5 by validation AUC (PD) or RMSE (LGD), at most 30 epochs, early stopping after 8 epochs without improvement. AUC for PD, R² for LGD; all conditions share the context cap, validation and test rows; tables with all five folds only.
 
 ## appendix/02_rq2_context_curves
 
@@ -19,7 +37,13 @@ _No figures produced._
 
 ## appendix/03_rq2_when_and_why
 
-_No figures produced._
+**[appendix__03_rq2_when_and_why__01_pd_gain_vs_properties](appendix/appendix__03_rq2_when_and_why__01_pd_gain_vs_properties.pdf)** — `pd_gain_vs_properties` — PD: Five-fold CPT effect against table properties (E1)
+
+PD. Public evaluation covers all 17 PD tables and three of the eight LGD tables. Both tasks reuse their trained checkpoints. Five-fold change of AUC from reference CPT (E1, seed 42; CPT minus the original model on identical rows) per held-out credit table and base model (colour), against the number of rows (log scale), fraction of labels equal to one and the standardised property distance to the nearest training table of its partition. Tables with all five paired folds only.
+
+**[appendix__03_rq2_when_and_why__02_lgd_gain_vs_properties](appendix/appendix__03_rq2_when_and_why__02_lgd_gain_vs_properties.pdf)** — `lgd_gain_vs_properties` — LGD: Five-fold CPT effect against table properties (E1)
+
+LGD. Public evaluation covers all 17 PD tables and three of the eight LGD tables. Both tasks reuse their trained checkpoints. Five-fold change of R² from reference CPT (E1, seed 42; CPT minus the original model on identical rows) per held-out credit table and base model (colour), against the number of rows (log scale), share of zero losses and the standardised property distance to the nearest training table of its partition. Tables with all five paired folds only.
 
 ## appendix/04_rq3_weight_change_results
 
@@ -65,11 +89,31 @@ PD (top) and LGD (bottom). Each point is one table. From left to right the colum
 
 ## rq1/01_training
 
-_No figures produced._
+**[rq1__01_training__01_reference_monitor](rq1/rq1__01_training__01_reference_monitor.pdf)** — `reference_monitor` — E1 reference: monitored change during continued pretraining
+
+Change of the monitored score from update 0 during continued pretraining with the reference recipe (E1, seed 42), for PD (AUC, top) and LGD (R², bottom) and each base model (columns). Lines are equal-table means over the held-out credit tables (solid; each table once across the four partitions), the run's own training tables (dashed; each table averaged over the partitions that train on it) and the non-credit retention panel (dotted; 19 binary or 12 regression tables, averaged over partitions). Shading spans the held-out credit means of seeds 42 (E1), 43 and 44 (E2) where all three were monitored. Every point uses one fixed context/query split of up to 10,000 rows per table and two preprocessing views; it is the training monitor, not the five-fold evaluation.
 
 ## rq1/02_results
 
-_No figures produced._
+**[rq1__02_results__01_primary_endpoint](rq1/rq1__02_results__01_primary_endpoint.pdf)** — `primary_endpoint` — Pre-specified comparison: CPT (E1) against the original model
+
+Five-fold improvement of the reference CPT model (E1, seed 42) over the original model, per base model (rows) and pre-specified outcome (panels): AUC and Brier score for PD, R² and CRPS for LGD, oriented so that positive is better (a decrease in Brier score and CRPS counts as positive). Filled: equal-table mean over the held-out credit tables; hollow: over non-credit TabArena retention tables for AUC, Brier score and R². Credit LGD shares one loss-fraction scale; non-credit regression CRPS has a different physical unit per target. Only tables with five finite paired folds contribute. Planned pools: 17 PD, 8 LGD and 19 binary, 12 regression retention tables. Squares: credit CPT (E1) minus CPT with the same recipe on the matched non-credit twins of the training tables (E4), on the held-out credit tables and identical rows. Lines: 95% percentile intervals of a hierarchical bootstrap that resamples tables and, within each, its five folds (2,000 draws). Asterisk: Holm-adjusted bootstrap p < 0.05 over the 16 comparisons (tasks × outcomes × models).
+
+**[rq1__02_results__02_pd_reference_tables](rq1/rq1__02_results__02_pd_reference_tables.pdf)** — `pd_reference_tables` — PD: Effect of CPT per held-out credit table (E1, E2)
+
+PD. Five-fold change of AUC from continued pretraining with the reference recipe, per held-out credit table (rows) and base model (columns): CPT minus the original model on identical context and test rows, averaged over the five outer folds (seed 42, E1). Horizontal lines span the changes of seeds 42, 43 and 44 (E1, E2); a filled marker means all three seeds agree in sign and the smallest absolute change exceeds their range. The dashed line is the equal-table mean of seed 42. Only tables with all five paired folds are shown; horizontal scales differ between panels. A unit on the horizontal axis equals 0.001 in the score. The accompanying table gives full dataset names.
+
+**[rq1__02_results__03_lgd_reference_tables](rq1/rq1__02_results__03_lgd_reference_tables.pdf)** — `lgd_reference_tables` — LGD: Effect of CPT per held-out credit table (E1, E2)
+
+LGD. Five-fold change of R² from continued pretraining with the reference recipe, per held-out credit table (rows) and base model (columns): CPT minus the original model on identical context and test rows, averaged over the five outer folds (seed 42, E1). Horizontal lines span the changes of seeds 42, 43 and 44 (E1, E2); a filled marker means all three seeds agree in sign and the smallest absolute change exceeds their range. The dashed line is the equal-table mean of seed 42. Only tables with all five paired folds are shown; horizontal scales differ between panels. A unit on the horizontal axis equals 0.001 in the score. The accompanying table gives full dataset names.
+
+**[rq1__02_results__04_precision_transfer](rq1/rq1__02_results__04_precision_transfer.pdf)** — `precision_transfer` — Does the training precision change transfer?
+
+Change from the original model on held-out credit tables under two training policies at seed 42. Circles show E1 with FP16. Squares show E3 with BF16 for TabPFN v2.6 and v3 or FP32 for TabICLv2. Each point is an equally weighted mean of five-fold table means. Each line connects estimates for the same model on the same tables. PD uses AUC and LGD uses R². Positive values indicate improved predictions.
+
+**[rq1__02_results__05_target_finetune](rq1/rq1__02_results__05_target_finetune.pdf)** — `target_finetune` — Continued pretraining, target fine-tuning and both, by table size (E5)
+
+Five-fold change per held-out credit table and base model (colour) against the table's labelled context rows (the fold's training rows after a 20% validation split; log scale), for the three choices of E5 (rows): continued pretraining alone (CPT, E1) against the original model; the original model fine-tuned on the fold's training rows (FT) against the original model; and the CPT model fine-tuned the same way (CPT+FT) against FT. Fine-tuning uses the upstream fine-tuners with the learning rate chosen from 1e-6, 1e-5 and 6.5e-5 by validation AUC (PD) or RMSE (LGD), at most 30 epochs, early stopping after 8 epochs without improvement. AUC for PD, R² for LGD; all conditions share the context cap, validation and test rows; tables with all five folds only.
 
 ## rq2/01_context_curves
 
@@ -77,7 +121,13 @@ _No figures produced._
 
 ## rq2/02_when_and_why
 
-_No figures produced._
+**[rq2__02_when_and_why__01_pd_gain_vs_properties](rq2/rq2__02_when_and_why__01_pd_gain_vs_properties.pdf)** — `pd_gain_vs_properties` — PD: Five-fold CPT effect against table properties (E1)
+
+PD. Five-fold change of AUC from reference CPT (E1, seed 42; CPT minus the original model on identical rows) per held-out credit table and base model (colour), against the number of rows (log scale), fraction of labels equal to one and the standardised property distance to the nearest training table of its partition. Tables with all five paired folds only.
+
+**[rq2__02_when_and_why__02_lgd_gain_vs_properties](rq2/rq2__02_when_and_why__02_lgd_gain_vs_properties.pdf)** — `lgd_gain_vs_properties` — LGD: Five-fold CPT effect against table properties (E1)
+
+LGD. Five-fold change of R² from reference CPT (E1, seed 42; CPT minus the original model on identical rows) per held-out credit table and base model (colour), against the number of rows (log scale), share of zero losses and the standardised property distance to the nearest training table of its partition. Tables with all five paired folds only.
 
 ## rq3/01_weight_change_training
 

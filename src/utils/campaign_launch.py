@@ -328,18 +328,10 @@ def _receipt(slug: str) -> Path:
     return manifests_dir(slug) / "submission.json"
 
 
-#: Walltime rails for campaign jobs until Experiment 0 has measured them; override with
-#: CREDITPFN_TRAIN_WALLTIME / CREDITPFN_EVAL_WALLTIME (HH:MM:SS). The run_experiment.sh default
-#: (two hours, no segments) is far below first-study timings for 26,000-row trials (2.1-2.4 h
-#: with 2,000-row monitors; monitors are now 10,000 rows), and a timed-out training job
-#: cancels its evaluation.
-# Measured in Experiment 0 (16-11-2026): 250-update pilots 7 min median, 35 min at most (the
-# campaign runs 2,500 updates, E10 also 10,000 and full passes); one PD five-fold evaluation shard
-# 5.1-6.5 h, LGD 12-15 min. Without SEGMENT_MINUTES a job that reaches its walltime fails rather
-# than requeues, so training keeps a wide margin.
+#: Training and evaluation allocation limits, overridden with CREDITPFN_{TRAIN,EVAL}_WALLTIME.
 DEFAULT_WALLTIMES = {"WALLTIME": "12:00:00", "EVAL_WALLTIME": "09:00:00"}
-#: E5/E6/E12 task arrays (campaign_eval_gpu.slurm); E5 fine-tuning on the largest tables is not
-#: yet measured, so the wrapper's 12 h stays the default. Override: CREDITPFN_TASK_WALLTIME.
+#: Default allocation per evaluation task. The E6 production submission requests 24 hours
+#: through CREDITPFN_TASK_WALLTIME for complete context curves on large tables.
 TASK_WALLTIME = "12:00:00"
 
 
@@ -347,9 +339,30 @@ def campaign_walltimes() -> dict:
     values = {"WALLTIME": os.environ.get("CREDITPFN_TRAIN_WALLTIME", DEFAULT_WALLTIMES["WALLTIME"]),
               "EVAL_WALLTIME": os.environ.get("CREDITPFN_EVAL_WALLTIME", DEFAULT_WALLTIMES["EVAL_WALLTIME"])}
     for value in values.values():
-        if not re.fullmatch(r"\d{1,3}:\d{2}:\d{2}", value):
+        if not re.fullmatch(r"\d{1,3}:[0-5]\d:[0-5]\d", value):
             raise ValueError(f"Walltime must be HH:MM:SS, got {value!r}")
     return values
+
+
+def _training_segments(slug: str, path: Path, env: dict) -> dict:
+    """Long production trainers can checkpoint and resume in the same Slurm array element."""
+    if slug not in {"transfer", "exposure"}:
+        return {}
+    if slug == "exposure":
+        from src.train.config import load_train_config
+        if load_train_config(config_path=str(path)).train.target_total_steps != 10_000:
+            return {}
+
+    requested = env.get("SEGMENT_MINUTES") or "690"
+    if not re.fullmatch(r"[0-9]+", requested):
+        raise ValueError(f"SEGMENT_MINUTES must be a nonnegative number of minutes, got {requested!r}")
+    hours, minutes, _ = map(int, env["WALLTIME"].split(":"))
+    # run_experiment.sh adds ten minutes to a segment for Slurm's warning, save and exit.
+    # Round down so this can never enlarge a shorter requested allocation.
+    maximum = max(0, hours * 60 + minutes - 10)
+    segment = min(int(requested), maximum)
+    return {"SEGMENT_MINUTES": str(segment),
+            "CREDITPFN_AUTO_REQUEUE": env.get("CREDITPFN_AUTO_REQUEUE") or str(int(segment > 0))}
 
 
 def require_experiment0() -> dict:
@@ -407,7 +420,8 @@ def submit_experiment(name: str, *, budget: int = QUEUE_BUDGET, queued=queued_jo
                 if queued() + cost > budget:
                     print(f"Queue budget reached before {path.name}; rerun later to continue.", flush=True)
                     break
-                out = _launch(state, path.name, path, {**env, "STAGES": stages(path)}, receipt)
+                settings = _training_segments(slug, path, env)
+                out = _launch(state, path.name, path, {**env, **settings, "STAGES": stages(path)}, receipt)
                 state["submitted"][path.name] = dict(train=_job_ids(out), cost=cost)
                 write_json(receipt, state)
             if "matched_context_evaluation" in spec and len(state["submitted"]) == len(configs):

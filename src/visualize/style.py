@@ -221,6 +221,16 @@ def rows_figsize(rows: int, width: float = WIDTH_FULL, *, row_height: float = RO
 
 
 MODEL_LABELS = {"v2": "TabPFN v2", "v2.6": "TabPFN v2.6", "v3": "TabPFN v3", "tabicl-v2": "TabICLv2"}
+
+
+def table_axis_label(table: str) -> str:
+    """Compact axis label. Full dataset titles remain in the associated tabular evidence."""
+    from src.data.dataset_names import display_name
+    name = display_name(table)
+    return {"Loan Default Prediction - Imperial College London": "Imperial loan default",
+            "Bank Loan Status Dataset": "Bank Loan Status", "Bondora Peer-to-Peer": "Bondora P2P"}.get(name, name)
+
+
 _MODEL_TOKEN = re.compile(r"(?<!TabPFN )(?<![\w.-])(?:tabicl-v2|v2\.6|v2|v3)(?![\w.-])")
 
 

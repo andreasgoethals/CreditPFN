@@ -7,6 +7,8 @@ same locally after the campaign has been downloaded.
 """
 from __future__ import annotations
 
+import hashlib
+import io
 import json
 import re
 from pathlib import Path
@@ -27,10 +29,18 @@ _NAME = re.compile(r"^cpt2_(?P<slug>.+)_a(?P<arm>\d+)_s(?P<part>\d+)_(?P<track>p
 # ------------------------------------------------------------------------- table scope
 #: Which evaluated tables every loader returns: ``all``, or ``public`` (the proprietary tables
 #: removed). The appendix notebooks switch to ``public`` so that every result can be recomputed
-#: on data a reader can obtain; training corpora are unchanged (they still contained the
-#: proprietary tables), so this restricts evaluation, not training.
+#: on data a reader can obtain. Both tasks reuse their trained checkpoints. Five of the
+#: eight LGD tables are proprietary, and all 17 PD tables are public.
 TABLE_SCOPES = ("all", "public")
 _SCOPE = {"tables": "all"}
+_REPORT_FRAMES: dict | None = None
+
+
+def begin_report() -> None:
+    """Start a fresh notebook snapshot. Each verified metric shard is read once per execution."""
+    global _REPORT_FRAMES
+    _REPORT_FRAMES = {}
+    use_tables("all")
 
 
 def use_tables(scope: str) -> None:
@@ -104,7 +114,7 @@ def _training_root(slug: str) -> Path:
     return training_dir(experiment=slug)
 
 
-def load_trajectories(slugs) -> pd.DataFrame:
+def load_trajectories(slugs, *, report_columns: bool = False) -> pd.DataFrame:
     """Long frame of every monitor point of the given experiment slugs (empty if none)."""
     frames = []
     for slug in ([slugs] if isinstance(slugs, str) else slugs):
@@ -116,7 +126,10 @@ def load_trajectories(slugs) -> pd.DataFrame:
             match = _NAME.match(path.name)
             if not match:
                 continue
-            frame = pd.read_csv(path)
+            score = "__" + MONITOR_SCORE[match["track"]]
+            usecols = (lambda c: not c.startswith(("score__", "metric__")) or c.endswith(score)
+                       ) if report_columns else None
+            frame = pd.read_csv(path, usecols=usecols)
             frame = frame.assign(slug=match["slug"], arm=int(match["arm"]), partition=int(match["part"]),
                                  track=match["track"], model=MODEL_LABELS.get(match["base"], match["base"]),
                                  run=path.name.removesuffix(".trajectory.csv"))
@@ -124,14 +137,40 @@ def load_trajectories(slugs) -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
 
 
+def training_updates(frame: pd.DataFrame) -> pd.DataFrame:
+    """Count skipped attempts from per-epoch traces, matched to their monitor run names."""
+    if frame.empty:
+        return pd.DataFrame()
+    columns = ["successful_updates", "amp_skipped_steps", "data_skipped_steps"]
+    rows = []
+    for run in frame[["slug", "track", "model", "run"]].drop_duplicates().itertuples():
+        path = _training_root(run.slug) / run.track / (run.run + ".csv")
+        if path.is_file():
+            epochs = pd.read_csv(path, usecols=columns)
+            rows.append(dict(slug=run.slug, track=run.track, model=run.model,
+                             updates=epochs.successful_updates.max(), amp_skips=epochs.amp_skipped_steps.sum(),
+                             data_skips=epochs.data_skipped_steps.sum()))
+    if not rows:
+        return pd.DataFrame()
+    return (pd.DataFrame(rows).groupby(["slug", "track", "model"])
+            .agg(runs=("updates", "size"), min_updates=("updates", "min"), max_updates=("updates", "max"),
+                 amp_skips=("amp_skips", "sum"), data_skips=("data_skips", "sum")).reset_index())
+
+
 # --------------------------------------------------------------------- endpoint gains
 def _results_frames(slug: str, track: str) -> pd.DataFrame:
     """Five-fold metric rows of one experiment and task, restricted to the table scope."""
-    return in_scope(_read_results_frames(slug, track), "test_dataset_id")
+    if _REPORT_FRAMES is None:
+        frame = _read_results_frames(slug, track)
+    else:
+        key = (slug, track)
+        if key not in _REPORT_FRAMES:
+            _REPORT_FRAMES[key] = _read_results_frames(slug, track)
+        frame = _REPORT_FRAMES[key].copy(deep=False)
+    return in_scope(frame, "test_dataset_id")
 
 
 def _read_results_frames(slug: str, track: str) -> pd.DataFrame:
-    from src.utils.experiment import file_digest
     from src.utils.paths import results_dir
     try:
         root = results_dir(experiment=slug) / track.upper()
@@ -151,9 +190,10 @@ def _read_results_frames(slug: str, track: str) -> pd.DataFrame:
         receipt = json.loads(marker.read_text(encoding="utf-8"))
         if "__metrics_sha256__" not in receipt:
             continue  # historical receipts predate verified publication
-        if receipt["__metrics_sha256__"] != file_digest(path, fresh=True):
+        payload = path.read_bytes()
+        if receipt["__metrics_sha256__"] != hashlib.sha256(payload).hexdigest():
             raise ValueError(f"Benchmark metric checksum does not match {marker.name}")
-        frame = pd.read_csv(path)
+        frame = pd.read_csv(io.BytesIO(payload))
         if not {"model_name", "test_dataset_id", "fold_idx", "status"} <= set(frame.columns):
             raise ValueError(f"Missing benchmark columns in {path.name}")
         frame["_evaluation_key"] = frame.test_dataset_id.map(receipt)
@@ -194,16 +234,33 @@ def _paired(slug: str, track: str, metrics) -> pd.DataFrame:
     if frame.empty or not metrics:
         return pd.DataFrame()
     frame["base"] = frame.model_name.str.extract(r"(tabpfn-v[0-9.]+|tabicl)")[0]
-    original = frame[frame.model_source.astype(str).str.endswith("untuned")]
+    pair_keys = ["base", "test_dataset_id", "fold_idx"]
+    # Prefer the control scored for this experiment. E1 supplies missing controls,
+    # but the same original evaluated by both experiments still counts only once.
+    original = frame[frame.model_source.astype(str).str.endswith("untuned")].drop_duplicates(
+        pair_keys, keep="first")
     trained = frame[frame.model_source.astype(str).str.endswith("trained")
                     & frame.model_name.str.contains(f"cpt2_{slug}_a", regex=False)].copy()
     if trained.empty or original.empty:
         return pd.DataFrame()
     trained["arm"] = trained.model_name.str.extract(r"_a(\d+)_")[0].astype(int)
-    merged = trained.merge(original[["base", "test_dataset_id", "fold_idx", *metrics]],
-                           on=["base", "test_dataset_id", "fold_idx"], suffixes=("", "_original"))
+    merged = trained.merge(original[[*pair_keys, *metrics]], on=pair_keys,
+                           suffixes=("", "_original"), validate="many_to_one")
     merged["model"] = merged.base.map(MODEL_LABELS)
     merged["credit"] = ~merged.test_dataset_id.astype(str).str.startswith("openml_")
+    # Every retention table is evaluated by all four trained checkpoints. A fold
+    # with scores from only a subset must not enter an equal-partition comparison.
+    retention = merged[~merged.credit].copy()
+    if not retention.empty:
+        partitions = int(load_design()["partitions"])
+        retention["partition"] = pd.to_numeric(retention.model_name.str.extract(r"_a\d+_s(\d+)_")[0])
+        keys = ["arm", *pair_keys]
+        if not retention.partition.isin(range(partitions)).all() or retention.duplicated([*keys, "partition"]).any():
+            raise ValueError("Unexpected or repeated training partition in retention scores")
+        retention[metrics] = retention[metrics].replace([np.inf, -np.inf], np.nan)
+        counts = retention.groupby(keys)[metrics].transform("count")
+        for metric in metrics:
+            merged.loc[retention.index[counts[metric] != partitions], metric] = np.nan
     return merged
 
 
@@ -250,6 +307,9 @@ METRIC_LABELS = {
 PROFILE_METRICS = {"pd": ("roc_auc", "ks", "h_measure", "emp", "log_loss", "brier_score", "ece",
                           "calibration_slope", "calibration_in_the_large"),
                    "lgd": ("r2", "spearman_r", "mae", "crps", "bias", "prediction_std_ratio")}
+# Each non-credit regression target has its own physical units. These scores can be
+# compared between models on the same table, but cannot be pooled across those tasks.
+TARGET_UNIT_METRICS = {"crps", "rmse", "mae", "bias"}
 
 
 def improvement(metric: str, new, old):
@@ -282,7 +342,7 @@ def endpoint_metrics(slug: str, track: str, metrics=None) -> pd.DataFrame:
                .agg(cpt=(metric, "mean"), original=(metric + "_original", "mean"),
                     change=("change", "mean"), improvement=("improvement", "mean"),
                     folds=("fold_idx", "nunique")).reset_index())
-        rows.append(out.assign(metric=metric))
+        rows.append(out.assign(track=track, metric=metric))
     if not rows:
         return pd.DataFrame()
     out = pd.concat(rows, ignore_index=True)
@@ -296,6 +356,8 @@ def metric_profile(metrics: pd.DataFrame, *, credit: bool = True) -> pd.DataFram
     if metrics.empty:
         return pd.DataFrame()
     sub = metrics[metrics.complete & (metrics.credit == credit)]
+    if not credit and "track" in sub:
+        sub = sub[~((sub.track == "lgd") & sub.metric.isin(TARGET_UNIT_METRICS))]
     if sub.empty:
         return pd.DataFrame()
     return (sub.groupby(["arm", "model", "metric"])
@@ -443,9 +505,10 @@ def gain_correlations(gains: pd.DataFrame, properties: pd.DataFrame) -> pd.DataF
     rows = []
     for (arm, model), group in merged.groupby(["arm", "model"]):
         for column in columns:
-            if group[column].nunique() > 1 and len(group) >= 4:
-                rho = group[["gain", column]].corr(method="spearman").iloc[0, 1]
-                rows.append(dict(arm=arm, model=model, property=column, tables=len(group), spearman=rho))
+            pairs = group[["gain", column]].replace([np.inf, -np.inf], np.nan).dropna()
+            if len(pairs) >= 4 and pairs.nunique().min() > 1:
+                rho = pairs.corr(method="spearman").iloc[0, 1]
+                rows.append(dict(arm=arm, model=model, property=column, tables=len(pairs), spearman=rho))
     return pd.DataFrame(rows)
 
 
@@ -503,8 +566,8 @@ def experiment0_tables(summary: dict | None) -> dict[str, pd.DataFrame]:
 
 # ----------------------------------------------------------------------------- display
 #: Caption prefix of every figure drawn under the public table scope (appendix notebooks).
-PUBLIC_CAPTION = ("Public tables only: the proprietary credit tables are removed from the evaluation; "
-                  "the CPT corpora still contained them. ")
+PUBLIC_CAPTION = ("Public evaluation covers all 17 PD tables and three of the eight LGD tables. "
+                  "Both tasks reuse their trained checkpoints. ")
 
 
 def pages(fig, name: str, caption: str) -> list:
@@ -594,6 +657,40 @@ def domain_control_gains(track: str) -> pd.DataFrame:
                                          on=["model", "test_dataset_id"], suffixes=("_credit", "_noncredit"))
     merged["credit_minus_noncredit"] = merged.gain_credit - merged.gain_noncredit
     return merged
+
+
+def source_sensitivity(gains: pd.DataFrame) -> pd.DataFrame:
+    """Equal-source reweighting and leave-one-source-out range of the E1 credit gains."""
+    from src.train.corpus import SAME_SOURCE
+    if gains.empty:
+        return pd.DataFrame()
+    frame = gains[gains.credit & complete(gains) & (gains.arm == 0)].copy()
+    shared = {table: group[0] for group in SAME_SOURCE for table in group}
+    frame["source"] = frame.test_dataset_id.replace(shared)
+    rows = []
+    for model, group in frame.groupby("model"):
+        sources = group.groupby("source").gain.mean()
+        without_one = (sources.sum() - sources) / (len(sources) - 1) if len(sources) > 1 else pd.Series(dtype=float)
+        rows.append(dict(model=model, tables=len(group), source_groups=len(sources),
+                         equal_table=group.gain.mean(), equal_source=sources.mean(),
+                         leave_one_out_min=without_one.min(), leave_one_out_max=without_one.max()))
+    return pd.DataFrame(rows)
+
+
+def precision_comparison(track: str) -> pd.DataFrame:
+    """Matched E1/E3 five-fold changes on each credit table, with the E3 precision policy."""
+    reference = endpoint_gains("reference", track)
+    alternative = endpoint_gains("precision", track)
+    if reference.empty or alternative.empty:
+        return pd.DataFrame()
+    keys = ["model", "test_dataset_id"]
+    ref = reference[reference.credit & complete(reference) & (reference.arm == 0)]
+    alt = alternative[alternative.credit & complete(alternative)]
+    settings = arm_settings("precision", track)[["arm", "label"]].rename(columns={"label": "policy"})
+    paired = alt.merge(settings, on="arm", validate="many_to_one").merge(
+        ref[[*keys, "gain"]], on=keys, validate="many_to_one", suffixes=("_alternative", "_reference"))
+    paired["difference"] = paired.gain_alternative - paired.gain_reference
+    return paired[[*keys, "policy", "gain_reference", "gain_alternative", "difference"]].assign(track=track)
 
 
 #: Draws of the hierarchical bootstrap behind every reported interval.
@@ -786,6 +883,8 @@ def outcome_intervals(slug: str, track: str, metrics, *, arm: int = 0) -> pd.Dat
         sub = merged.dropna(subset=[metric, metric + "_original"]).copy()
         sub["improvement"] = improvement(metric, sub[metric], sub[metric + "_original"])
         for (model, credit), group in sub.groupby(["model", "credit"]):
+            if not credit and track == "lgd" and metric in TARGET_UNIT_METRICS:
+                continue
             interval = bootstrap_interval(group, "improvement")
             if interval["tables"]:
                 rows.append(dict(track=track, metric=metric, model=model, credit=bool(credit), **interval))
@@ -1055,12 +1154,17 @@ def episode_context_summary(results: pd.DataFrame) -> pd.DataFrame:
     """E12 at matched inference context: mean AUC per episode-size arm, model and context size."""
     if results.empty or "roc_auc" not in results:
         return pd.DataFrame()
-    # The full pool differs by a row or two between folds, so it is one context ("full").
-    grid = set(int(v) for v in experiment_by_slug("episode_size")[1]["matched_context_evaluation"][:-1])
-    results = results.assign(context=[str(int(c)) if int(c) in grid else "full" for c in results.context_rows])
+    results = _episode_context_comparisons(results[np.isfinite(results.roc_auc)])
     results = _all_folds(results, ["arm", "model", "context", "dataset_id"])
     per_table = results.groupby(["arm", "model", "context", "dataset_id"]).roc_auc.mean().reset_index()
     return per_table.groupby(["arm", "model", "context"]).roc_auc.agg(["mean", "median", "size"]).reset_index()
+
+
+def _episode_context_comparisons(frame: pd.DataFrame) -> pd.DataFrame:
+    grid = experiment_by_slug("episode_size")[1]["matched_context_evaluation"][:-1]
+    compared = _context_comparisons(frame, set(grid))
+    compared["context"] = compared["size"].astype(str).replace("-1", "full")
+    return compared
 
 
 # ------------------------------------------------------------------- arm settings and labels
@@ -1288,6 +1392,64 @@ def resource_summary(resources: pd.DataFrame) -> pd.DataFrame:
                  final_weight_change=("final_weight_change", "mean")).reset_index())
 
 
+def episode_compute_comparison(frame: pd.DataFrame) -> pd.DataFrame:
+    """Last observed E12 monitor inside a common non-monitor time budget for each model.
+
+    The budget is the shortest completed run among that model's designed arms and partitions.
+    Report time actually used by each selected snapshot so monitor spacing remains visible.
+    """
+    if frame.empty:
+        return pd.DataFrame()
+    runs = frame[(frame.slug == "episode_size") & (frame.track == "pd")].copy()
+    if runs.empty:
+        return pd.DataFrame()
+    design = load_design()
+    runs = runs.sort_values(["run", "elapsed_sec"], kind="stable")
+    spent = runs.groupby("run").monitor_seconds.cumsum()
+    runs["training_hours"] = (runs.elapsed_sec - spent).clip(lower=0) / 3600
+    # Row-budget monitors also measure the same model on the same tables. At
+    # a shared update count the weights did not change between the two reads.
+    points = (runs[runs.record_type.isin(["trajectory", "rows_milestone"])]
+              .drop_duplicates(["run", "successful_updates"], keep="first"))
+    budget = int(design["reference"]["successful_updates"])
+    rows = []
+    changes = monitor_table_changes(points.assign(record_type="trajectory"), "pd", scopes=("test",))
+    if changes.empty:
+        return pd.DataFrame()
+    settings = arm_settings("episode_size", "pd")
+    tables = _primary_tables("pd")
+    for model, group in points.groupby("model"):
+        model_key = next((key for key in design["models"] if _model_label(key) == model), None)
+        arms = settings[settings.models.str.split(",").apply(lambda members: model_key in members)]
+        end = group[group.successful_updates == budget]
+        expected = {(arm, part) for arm in arms.arm for part in range(int(design["partitions"]))}
+        if not expected or set(zip(end.arm, end.partition)) != expected or len(end) != len(expected):
+            continue
+        group = group[group.run.isin(end.run)]
+        hardware = _devices(group, "gpu_name")
+        if hardware in {"unknown", "cpu"} or ", " in hardware:
+            continue
+        limit = float(end.training_hours.min())
+        if not np.isfinite(end.training_hours).all() or limit <= 0:
+            continue
+        selected = (group[group.training_hours <= limit].sort_values("successful_updates")
+                    .drop_duplicates("run", keep="last"))
+        chosen = changes.merge(selected[["run", "successful_updates", "training_hours"]],
+                               on=["run", "successful_updates"], validate="many_to_one")
+        # A comparison of arms uses the same held-out tables in every arm.
+        finite = chosen[np.isfinite(chosen.change)]
+        if any(set(finite.loc[finite.arm == arm, "table"]) != tables for arm in arms.arm):
+            continue
+        for arm, group_arm in finite.groupby("arm"):
+            per_table = group_arm.groupby("table").change.mean()
+            rows.append(dict(model=model, gpu_name=hardware, arm=arm, budget_hours=limit,
+                             earliest_hours=group_arm.training_hours.min(),
+                             latest_hours=group_arm.training_hours.max(), fewest_updates=group_arm.successful_updates.min(),
+                             most_updates=group_arm.successful_updates.max(), tables=len(per_table),
+                             mean_auc_change=per_table.mean()))
+    return pd.DataFrame(rows).merge(settings[["arm", "label"]], on="arm") if rows else pd.DataFrame()
+
+
 # ------------------------------------------------------------------ evaluation-only tasks
 def _model_label(value) -> str:
     from src.visualize.style import model_label
@@ -1475,6 +1637,23 @@ def leaderboard(track: str, finetune: pd.DataFrame | None = None, *, seed: int =
     return dict(board=board, coverage=coverage.assign(track=track), dropped=dropped)
 
 
+def _context_comparisons(frame: pd.DataFrame, grid) -> pd.DataFrame:
+    """Select each measured grid size and, independently, the fold's full capped context.
+
+    One measurement serves both questions when the full pool equals a declared grid size.
+    Older records without a pool size can identify full context only at an off-grid size.
+    """
+    sizes = frame.context_rows.astype(int)
+    on_grid = sizes.isin(grid)
+    if "available_context" in frame:
+        caps = experiment_by_slug("context")[1]["max_context_rows"]
+        full = sizes.eq(np.minimum(frame.available_context, frame.model.map(caps)))
+    else:
+        full = ~on_grid
+    return pd.concat([frame.loc[on_grid].assign(size=sizes[on_grid]), frame.loc[full].assign(size=-1)],
+                     ignore_index=True)
+
+
 def context_table(results: pd.DataFrame) -> pd.DataFrame:
     """E6 per track, model, table and labelled-context size (all five folds): original and CPT
     means and the paired gain. When the E4 checkpoints were scored (start ``noncredit_cpt``), also
@@ -1489,13 +1668,15 @@ def context_table(results: pd.DataFrame) -> pd.DataFrame:
         sub = results[results.track == track]
         if sub.empty or metric not in sub:
             continue
-        wide = sub.pivot_table(index=["model", "dataset_id", "fold", "context_rows"], columns="start",
-                               values=metric).reset_index()
+        keys = ["model", "dataset_id", "fold", "context_rows"]
+        if "available_context" in sub:
+            keys.append("available_context")
+        wide = sub.pivot(index=keys, columns="start", values=metric).replace([np.inf, -np.inf], np.nan).reset_index()
         if not {"original", "cpt"} <= set(wide.columns):
             continue
         # The full pool differs by a row or two between folds (it is what each fold had), so it is
         # grouped as one size (-1); declared grid sizes are identical in every fold.
-        wide["size"] = np.where(wide.context_rows.astype(int).isin(grid), wide.context_rows.astype(int), -1)
+        wide = _context_comparisons(wide, grid)
         wide = _all_folds(wide.dropna(subset=["original", "cpt"]), ["model", "dataset_id", "size"])
         if wide.empty:
             continue
@@ -1596,17 +1777,14 @@ def episode_context_gains(episode: pd.DataFrame, context: pd.DataFrame) -> pd.Da
     by E6 with the same context rows of the same fold, per arm, model and table (five folds)."""
     if episode.empty or context.empty or "roc_auc" not in episode or "roc_auc" not in context:
         return pd.DataFrame()
-    original = context[(context.track == "pd") & (context.start == "original")][
-        ["model", "dataset_id", "fold", "context_rows", "available_context", "roc_auc"]]
+    keys = ["model", "dataset_id", "fold", "context_rows", "available_context"]
+    original = context[(context.track == "pd") & (context.start == "original")][[*keys, "roc_auc"]]
     cpt = episode[episode.start == "cpt"]
-    merged = cpt.merge(original, on=["model", "dataset_id", "fold", "context_rows"],
-                       suffixes=("", "_original"))
+    merged = cpt.merge(original, on=keys, suffixes=("", "_original"), validate="many_to_one")
     if merged.empty:
         return pd.DataFrame()
     merged["gain"] = merged.roc_auc - merged.roc_auc_original
-    # The full pool differs by a row or two between folds, so it is one context ("full").
-    grid = set(int(v) for v in experiment_by_slug("episode_size")[1]["matched_context_evaluation"][:-1])
-    merged["context"] = [str(int(c)) if int(c) in grid else "full" for c in merged.context_rows]
+    merged = _episode_context_comparisons(merged[np.isfinite(merged.gain)])
     merged = _all_folds(merged, ["arm", "model", "dataset_id", "context"])
     if merged.empty:
         return pd.DataFrame()

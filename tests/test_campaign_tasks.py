@@ -47,8 +47,11 @@ def test_cpt_checkpoint_never_saw_the_table(all_tasks):
                 assert held and not (held & trained)
 
 
-def test_missing_e1_checkpoint_is_refused(all_tasks):
-    with pytest.raises(FileNotFoundError):
+def test_missing_e1_checkpoint_is_refused(all_tasks, tmp_path, monkeypatch):
+    from src.utils import paths
+
+    monkeypatch.setattr(paths, "resolve_staging_path", lambda p: tmp_path)
+    with pytest.raises(FileNotFoundError, match="Reference checkpoint not available yet"):
         ct.cpt_checkpoint(all_tasks[0])
 
 
@@ -73,6 +76,26 @@ def test_task_receipt_depends_on_target_bytes_and_code(tmp_path, monkeypatch):
 def test_unknown_kind_is_rejected():
     with pytest.raises(ValueError):
         ct.run("benchmark", 0)
+
+
+@pytest.mark.parametrize("kind", ct.KINDS)
+def test_concurrent_task_publications_are_excluded(kind, tmp_path, monkeypatch):
+    from filelock import FileLock, Timeout
+
+    from src.utils import paths
+
+    monkeypatch.setattr(paths, "results_dir", lambda **kw: tmp_path)
+    monkeypatch.setattr(ct, "tasks", lambda *args, **kw: [{}])
+    competing = FileLock(tmp_path / kind / "recovery" / "00000.lock", timeout=0)
+
+    def publish(*args):
+        with pytest.raises(Timeout), competing:
+            pytest.fail("another worker could write the same predictions and receipt")
+
+    monkeypatch.setattr(ct, "_run_task", publish)
+    ct.run(kind, 0, references={"pd": "test"})
+    with competing:  # a subsequent retry can inspect the receipt
+        pass
 
 
 @pytest.mark.slow

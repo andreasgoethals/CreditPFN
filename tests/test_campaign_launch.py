@@ -50,6 +50,54 @@ def test_config_cost_counts_models_partitions_and_evaluation_shards():
     assert cl.stages(config_path("reference", "pd", 0)) == "train eval"
 
 
+def test_long_training_defaults_reach_the_campaign_launcher(fake, monkeypatch):
+    from src.utils.design import config_path
+
+    captured = {}
+
+    def capture(path, env):
+        captured[path.name] = env.copy()
+        return ""
+
+    monkeypatch.setattr(cl, "_run_launcher", capture)
+    cl.submit_experiment("E10", queued=lambda: 0)
+    for track in ("pd", "lgd"):
+        full_pass = captured[f"{track}_a0.yaml"]
+        long_run = captured[f"{track}_a1.yaml"]
+        assert full_pass["STAGES"] == long_run["STAGES"] == "train eval"
+        assert "SEGMENT_MINUTES" not in full_pass
+        assert "CREDITPFN_AUTO_REQUEUE" not in full_pass
+        assert (long_run["SEGMENT_MINUTES"], long_run["CREDITPFN_AUTO_REQUEUE"]) == ("690", "1")
+    captured.clear()
+    cl.submit_experiment("E7", budget=40, queued=lambda: 0 if not captured else 40)
+    single = next(iter(captured.values()))
+    assert (single["STAGES"], single["SEGMENT_MINUTES"], single["CREDITPFN_AUTO_REQUEUE"]) == ("train", "690", "1")
+    assert cl._training_segments("reference", config_path("reference", "pd"), single) == {}
+
+
+@pytest.mark.parametrize("overrides, expected", [
+    ({"WALLTIME": "02:00:09"}, ("110", "1")),
+    ({"WALLTIME": "00:10:45"}, ("0", "0")),
+    ({"SEGMENT_MINUTES": "0"}, ("0", "0")),
+    ({"SEGMENT_MINUTES": "8", "CREDITPFN_AUTO_REQUEUE": "0"}, ("8", "0")),
+    ({"SEGMENT_MINUTES": "300", "WALLTIME": "03:00:00"}, ("170", "1")),
+])
+def test_segment_settings_respect_user_limits(overrides, expected):
+    from src.utils.design import config_path
+
+    settings = cl._training_segments("transfer", config_path("transfer", "pd"),
+                                     {"WALLTIME": "12:00:00", **overrides})
+    assert (settings["SEGMENT_MINUTES"], settings["CREDITPFN_AUTO_REQUEUE"]) == expected
+
+
+@pytest.mark.parametrize("key, value", [("CREDITPFN_TRAIN_WALLTIME", "12:60:00"),
+                                        ("CREDITPFN_EVAL_WALLTIME", "12:00:60")])
+def test_campaign_walltimes_reject_out_of_range_fields(monkeypatch, key, value):
+    monkeypatch.setenv(key, value)
+    with pytest.raises(ValueError, match="HH:MM:SS"):
+        cl.campaign_walltimes()
+
+
 def test_only_verified_pd_cohort_can_release_pilots(tmp_path, monkeypatch):
     import hashlib
     import os

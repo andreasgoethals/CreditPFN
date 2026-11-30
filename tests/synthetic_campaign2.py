@@ -57,10 +57,11 @@ def results(slug: str, track: str, arms: int = 1, seed: int = 0, *, baselines: b
                                      status="OK", **{k: float(v[0]) for k, v in _scores(rng, track, 1, level).items()}))
                 for arm in range(arms):
                     arm_shift = shift * (1 - 0.6 * arm) + rng.normal(0, abs(effect) * 0.5)
-                    rows.append(dict(model_name=f"{_source(base, 'trained')}[cpt2_{slug}_a{arm}_s00_{track}_{arch}]",
-                                     model_source=_source(base, "trained"), test_dataset_id=table, fold_idx=fold,
-                                     status="OK",
-                                     **{k: float(v[0]) for k, v in _scores(rng, track, 1, level + arm_shift).items()}))
+                    scores = {k: float(v[0]) for k, v in _scores(rng, track, 1, level + arm_shift).items()}
+                    for part in (range(1) if credit else range(4)):
+                        name = f"{_source(base, 'trained')}[cpt2_{slug}_a{arm}_s{part:02d}_{track}_{arch}]"
+                        rows.append(dict(model_name=name, model_source=_source(base, "trained"),
+                                         test_dataset_id=table, fold_idx=fold, status="OK", **scores))
             if slug == "reference" and baselines and model == "TabPFN v2":
                 for fold in range(5):
                     for name, delta in (("catboost", 0.002), ("xgboost", 0.001), ("logreg" if track == "pd" else "linreg", -0.03)):

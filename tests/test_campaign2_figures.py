@@ -135,6 +135,11 @@ def test_primary_endpoint_is_holm_adjusted_without_an_equivalence_claim(monkeypa
     retention = pd.concat([c2.outcome_intervals("reference", t, ["roc_auc", "brier_score", "r2", "crps"])
                            for t in ("pd", "lgd")])
     assert set(retention.credit) == {True, False}
+    assert retention.loc[retention.metric == "crps", "credit"].all()
+    per_table = c2.endpoint_metrics("reference", "lgd")
+    noncredit = per_table[~per_table.credit & per_table.complete]
+    assert {"crps", "mae", "bias"}.issubset(set(noncredit.metric))
+    assert set(c2.metric_profile(per_table, credit=False).metric).isdisjoint(c2.TARGET_UNIT_METRICS)
     fig, text = _finished(r2.primary_forest(primary, retention, title="t"))
     assert len(fig.axes) == 4 and fig._suptitle is None and "p_holm" in text
     assert np.allclose(c2.holm([0.01, 0.04, 0.03, 0.2]), [0.04, 0.09, 0.09, 0.2])
@@ -382,6 +387,39 @@ def test_context_table_drops_noncredit_cells_without_five_folds():
     assert table[table.dataset_id == "0002.b"].noncredit_gain.notna().all()
     curve = c2.context_cohort_curve(table)
     assert curve.noncredit_gain.isna().all() and curve.gain.notna().all()
+
+
+def test_full_context_includes_an_exact_grid_size_and_respects_the_model_cap():
+    rows = []
+    for fold, available in enumerate((8192, 8192, 8193, 8193, 8193)):
+        for model, pool, sizes in (("v2", available, {8192, available}),
+                                   ("v3", 63000, {8192, 50000})):
+            for size in sizes:
+                for start, auc in (("original", .73), ("cpt", .75)):
+                    rows.append(dict(model=model, dataset_id="one", track="pd", fold=fold,
+                                     context_rows=size, available_context=pool, start=start, roc_auc=auc))
+    table = c2.context_table(pd.DataFrame(rows))
+    v2, v3 = table[table.model.eq("TabPFN v2")], table[table.model.eq("TabPFN v3")]
+    assert list(v2.loc[~v2.full, "context_rows"]) == [8192]
+    assert v2.loc[v2.full, "context_rows"].item() == pytest.approx(8192.6)
+    assert set(v3.loc[~v3.full, "context_rows"]) == {8192, 50000}
+    assert v3.loc[v3.full, "context_rows"].item() == 50000
+
+
+def test_rq1_source_weighting_and_precision_use_matched_five_fold_tables(monkeypatch):
+    ids = ["0004.lendingclub", "0006.hackerearth", "other", "partial"]
+    ref = pd.DataFrame(dict(model="TabPFN v3", arm=0, credit=True, test_dataset_id=ids,
+                            gain=[.04, .02, -.01, 1.0], complete=[True, True, True, False]))
+    alt = ref.assign(gain=[.06, .03, .02, -.50], complete=[True, False, True, True])
+    monkeypatch.setattr(c2, "endpoint_gains", lambda slug, track: ref if slug == "reference" else alt)
+    sensitivity = c2.source_sensitivity(ref).iloc[0]
+    assert sensitivity.source_groups == 2 and sensitivity.tables == 3
+    assert sensitivity.equal_table == pytest.approx(.05 / 3)
+    assert sensitivity.equal_source == pytest.approx(.01)
+    paired = c2.precision_comparison("pd")
+    assert paired.test_dataset_id.tolist() == [ids[0], ids[2]]
+    assert np.allclose(paired.difference, [.02, .03])
+    assert r2.precision_effect(paired, title="Numerical control") is not None
 
 
 def test_bootstrap_excludes_nonfinite_and_unregistered_folds():

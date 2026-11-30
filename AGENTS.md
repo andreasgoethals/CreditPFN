@@ -128,7 +128,7 @@ Newest first, dates `DD-MM-YYYY`.
   Experiment 0 owns validation (`experiment0/`); corpus notebooks use `general/`. Folders:
   `rq1/` (`01_training`, `02_results`), `rq2/` (`01_context_curves`, `02_when_and_why`),
   `rq3/` (`01_`/`02_weight_change_*`, `03_`/`04_training_data_*`), `experiment0/`, `general/` and
-  `appendix/`: one twin per results notebook, recomputed on public tables only
+  `appendix/`: one twin per results notebook, using the same trained checkpoints and public evaluation tables
   (`campaign2.use_tables('public')`). The twins are generated — edit the source notebook, then run
   `python -m src.utils.appendix_notebooks`; a test fails on a stale twin. E1 is the shared control of E2–E4 and E8–E12: never count it twice. Combine
   experiments in a figure when their quantities and comparison units agree; retain
@@ -185,7 +185,7 @@ anything is finished.
   a comparator/rollback while the accepted PROJECT-container campaign runs. New jobs print
   `Active sealed runtime:`. Runtime acceptance must
   record the SIF digest, actual interpreter and package versions. An active virtualenv can
-  silently shadow Conda (`AGENTS_MEMORY.md`, 05-08-2026); never infer the interpreter from a prompt.
+  silently shadow Conda (05-08-2026 in the local `archive/campaign1-operations-through-20261102.zip`); never infer the interpreter from a prompt.
 - **Output directory:** `output CreditPFN/<group>/` is the user's required name on both storage
   tiers, a deliberate deviation from the template's generic `output/`. Preserve the space and the
   group layer; quote shell paths. Groups are `general`, `experiment0` and the experiment slugs of
@@ -193,8 +193,7 @@ anything is finished.
   `experiment.output_group`. Always build paths through `src/utils/paths.py`. Training
   diagnostics and results go to project storage, logs and small manifests to DATA; trained
   weights to `checkpoints/trained/<group>/`.
-- **Keep cluster debugging on VSC.** Read Downloads in place when asked; do not copy its files
-  into the repository. The user downloads the completed campaign at the final analysis stage.
+- **Keep cluster debugging on VSC.** Read Downloads in place when asked. When the user requests local analysis of a completed research question, collect its results from both VSC output tiers under their existing experiment groups.
   Local notebook stdout stays in the executed `.ipynb`, with its final summary in
   `output CreditPFN/All_Results.md`; no duplicate notebook logs or locks. Caption metadata remains in
   `output CreditPFN/figures/<notebook group>/_metadata/`. Give VSC commands in ordinary messages, one command per code block.
@@ -202,7 +201,7 @@ anything is finished.
   `src/utils/paths.py`.
 - Training notebooks cover trajectories, optimizer and resource diagnostics; result notebooks
   cover endpoint comparisons and final benchmarks, explicitly distinguishing monitor outcomes
-  from five-fold evaluation. RQ1 and RQ3 combine their experiments by phase; RQ2 is evaluation and analysis only.
+  from five-fold evaluation. RQ1 and RQ3 combine their experiments by phase. The RQ2 notebooks analyse E6's five-fold context curves and E7's fixed-split monitors from 100 single-source training runs.
 - LoRA uses `train.adaptation_mode: lora` (native query/value adapters). Adapter scopes (LoRA,
   DiagScale) apply L2-SP to the effective weight change (`src/train/l2sp.py`); never weight decay
   on LoRA factors. TabPFN LGD trains with the 5-bucket window NLL (`regression_objectives.py`).
@@ -217,8 +216,8 @@ anything is finished.
 - **Entry points:** `scripts/{data,train,eval}_pipeline.py` and `scripts/probe_row_cap.py`,
   submitted through `scripts/slurm/`: `campaign_cpu.slurm` (Experiment 0 controller, per-experiment
   submission, summary), `pilot_gpu.slurm`, `run_experiment.sh` (train/eval chains over `train_pd`/`train_lgd`
-  and `eval_pd`/`eval_lgd`/`eval_classical`), `campaign_eval_gpu.slurm` (E5 fine-tuning and E6
-  context curves via `src/eval/campaign_tasks.py`), `runtime_{build,cpu,gpu}.slurm`, `data.slurm`
+  and `eval_pd`/`eval_lgd`/`eval_classical`), `campaign_eval_gpu.slurm` (E5 fine-tuning, E6
+  context curves and E12 matched contexts via `src/eval/campaign_tasks.py`), `runtime_{build,cpu,gpu}.slurm`, `data.slurm`
   and `probe_row_cap.slurm`. Everything else is a utility under `src/utils/`, run with `python -m`.
 
 ## Shared VSC Library

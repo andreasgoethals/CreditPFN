@@ -120,12 +120,19 @@ class NotebookReport:
             self.sink.report = self
 
     def table(self, label, frame):
-        from IPython.display import display
+        from html import escape
+        from IPython.display import HTML, display
         safe = display_table(frame)
-        display(safe)
+        display(HTML(f"<strong>{escape(str(label))}</strong>"))
+        if safe.empty:
+            print("No rows.")
+        else:
+            display(safe)
         self._pending.append(f"Table: {label}\n{table_text(safe)}")
 
-    def add(self, title, text):
+    def add(self, title, text, *, show=False):
+        if show:
+            print(text)
         self.sections.append((title, "\n\n".join([model_label(str(text)), *self._pending])))
         self._pending.clear()
 

@@ -23,7 +23,6 @@ three context sizes and up to eight fine-tuning epochs on the smallest held-out 
 from __future__ import annotations
 
 import argparse
-from contextlib import nullcontext
 import json
 from pathlib import Path
 
@@ -172,6 +171,7 @@ def run(kind: str, index: int, *, references: dict | None = None, slug: str | No
         quick: bool = False, device: str | None = None, pilot_source: str = "reference",
         interrupt_finetune: bool = False) -> Path:
     from filelock import FileLock
+
     from src.utils.paths import results_dir
     if kind not in KINDS:
         raise ValueError(f"Unknown task kind {kind!r}")
@@ -189,12 +189,11 @@ def run(kind: str, index: int, *, references: dict | None = None, slug: str | No
             folder = pilot_gate.directory(folder, run_id)
         folder = folder / pilot_source / ("quick" if quick else "full")
     folder.mkdir(parents=True, exist_ok=True)
-    lock = nullcontext()
-    if kind == "finetune":
-        locks = folder / "recovery"
-        locks.mkdir(exist_ok=True)
-        lock = FileLock(locks / f"{index:05d}.lock")
-    with lock:
+    # Retries of the same task share the metrics, predictions and receipt paths. Hold
+    # the lock from the first identity check until all three have been published.
+    locks = folder / "recovery"
+    locks.mkdir(exist_ok=True)
+    with FileLock(locks / f"{index:05d}.lock"):
         return _run_task(kind, index, task, design, references, folder, quick, device, interrupt_finetune)
 
 

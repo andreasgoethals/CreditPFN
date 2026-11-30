@@ -3,8 +3,8 @@
 ``notebooks/appendix/`` holds one twin per results notebook (``SOURCES``). A twin is the source
 notebook with the table scope switched to ``public`` (``campaign2.use_tables``): every loader then
 drops the proprietary credit tables, so each experiment's result is recomputed on tables a reader
-can obtain. Training is unchanged — the CPT corpora still contained the proprietary tables — so the
-twin checks the evaluation, not the training. Training notebooks have no twin: their monitor
+can obtain. PD evaluation includes all 17 tables. LGD evaluation includes three of eight and
+reuses models whose training included proprietary LGD tables. Training notebooks have no twin: their monitor
 curves are diagnostics, not results.
 
 The twins are GENERATED. Edit the source notebook, then run
