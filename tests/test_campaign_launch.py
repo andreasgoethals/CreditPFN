@@ -204,7 +204,8 @@ def test_campaign_submission_requires_a_passing_experiment0(monkeypatch, tmp_pat
         pilot_gate.record_check(tmp_path, "evaluation_00.json", {"passed": True})
 
 
-def test_experiment0_rerun_submits_only_the_selected_parts(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("recovery", "limit"), [([4, 5], "01:00:00"), ([0, 8, 16], "05:00:00")])
+def test_experiment0_rerun_submits_only_the_selected_parts(tmp_path, monkeypatch, recovery, limit):
     from src.utils import campaign_launch as cl
     from src.utils import pilot_gate
     monkeypatch.setattr(pilot_gate, "identity", lambda **kw: {})
@@ -217,7 +218,7 @@ def test_experiment0_rerun_submits_only_the_selected_parts(tmp_path, monkeypatch
     monkeypatch.setattr(cl, "_run_launcher", lambda path, env: launched.append((path.name, env["STAGES"])) or f"Submitted train array {next(ids)} on mindwell\n")
     monkeypatch.setattr(cl, "_sbatch", lambda args, env: arrays.append(args) or str(next(ids)))
     only = {"pilots": ["reference_lgd.yaml", "scale_reference_lgd.yaml", "lr1e5_lgd.yaml"], "classical": ["lgd"],
-            "recovery": [4, 5], "evaluation": [4, 5, 6, 7]}
+            "recovery": recovery, "evaluation": [4, 5, 6, 7]}
     run = pilot_gate.begin(tmp_path, only)
     monkeypatch.setenv(pilot_gate.RUN_ENV, run)
     preflight = pilot_gate.directory(tmp_path, run) / "preflight.json"
@@ -233,7 +234,8 @@ def test_experiment0_rerun_submits_only_the_selected_parts(tmp_path, monkeypatch
     assert kinds == ["recovery", "evaluation", "scale", "summary"]
     assert "--array=4,5,6,7" in arrays[2]
     assert arrays[2][0] == "--dependency=afterok:" + state["pilots"]["scale_reference_lgd.yaml"][0]
-    assert "--array=4,5" in arrays[0]                               # just the requested cases
+    assert "--array=" + ",".join(map(str, recovery)) in arrays[0]
+    assert f"--time={limit}" in arrays[0]
     assert arrays[1][0].startswith("--dependency=afterany:") and "--array=4,5,6,7" in arrays[1]
     assert state["capacity"] is None and state["precision"] is None
 

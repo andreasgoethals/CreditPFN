@@ -253,10 +253,15 @@ def submit_experiment0(folder: Path, receipt: Path, only: dict | None = None) ->
             out = _run_launcher(folder / f"reference_{track}.yaml",
                                 {**env, "STAGES": "eval", "EVAL_KIND": "classical"})
             state["classical"][track] = re.findall(r"^(\d+)(?:;\w+)?$", out, re.M)
-        for kind, count, extra in (("recovery", RECOVERY_TASKS, ["--time=01:00:00"]),
-                                   ("capacity", CAPACITY_TASKS, [])):
+        for kind, count in (("recovery", RECOVERY_TASKS), ("capacity", CAPACITY_TASKS)):
             tasks = chosen(kind, count)
             if tasks:
+                extra = []
+                if kind == "recovery":
+                    # The three v2 PD recovery cases timed out at one hour. All elements
+                    # in one Slurm array share a time limit; short checks exit normally.
+                    slow = any(recovery_case(i)[1:] == ("pd", 0) for i in tasks)
+                    extra = ["--time=05:00:00" if slow else "--time=01:00:00"]
                 check_env = env
                 if kind == "recovery" and request["evidence"] != run:
                     # A retry must start both resume arms empty; put its plans and weights

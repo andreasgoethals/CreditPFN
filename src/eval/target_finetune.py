@@ -25,6 +25,8 @@ INFERENCE_OPTIONS = {"use_amp": False, "use_fa3": False}
 def _tabpfn_finetuner(task_type, path, cats, *, recipe, device, views, seed, context_rows):
     import torch
     from tabpfn.finetuning import FinetunedTabPFNClassifier, FinetunedTabPFNRegressor
+    from src.train.tabpfn_svd import install_svd_projection
+    install_svd_projection()
     common = dict(device=device, epochs=int(recipe["epochs"]),
                   learning_rate=float(recipe["learning_rate"]),
                   early_stopping=True, early_stopping_patience=int(recipe["early_stopping_patience"]),

@@ -169,6 +169,8 @@ def _make_tabpfn(task_type: str, model_path: str | Path, **extra):
         from src.model.diagscale import make_estimator
         return make_estimator(task_type, model_path, family="tabpfn", **extra)
     from tabpfn import TabPFNClassifier, TabPFNRegressor
+    from src.train.tabpfn_svd import install_svd_projection
+    install_svd_projection()
     cls = (
         TabPFNClassifier if task_type == "classification"
         else TabPFNRegressor
