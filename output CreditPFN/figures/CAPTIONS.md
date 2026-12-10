@@ -33,7 +33,9 @@ Public evaluation covers all 17 PD tables and three of the eight LGD tables. Bot
 
 ## appendix/02_rq2_context_curves
 
-_No figures produced._
+**[appendix__02_rq2_context_curves__01_context_curves](appendix/appendix__02_rq2_context_curves__01_context_curves.pdf)** — `context_curves` — CPT gain against labelled context rows (E6)
+
+Public evaluation covers all 17 PD tables and three of the eight LGD tables. Both tasks reuse their trained checkpoints. Five-fold change of the E1 CPT model over the original model against the number of labelled context rows (log scale), per task (rows; AUC for PD, R² for LGD) and base model (columns; TabPFN v2 is capped at 10,000 rows). Grey: one held-out credit table, up to its largest grid size. Coloured: equal-table mean over the tables that reach every plotted size (fixed cohort); dotted: E4 on the same cohort, shown only where every contributing table has all five E4 folds. Context prefixes, validation and test rows are identical for both models; tables with all five folds at a size only.
 
 ## appendix/03_rq2_when_and_why
 
@@ -44,6 +46,18 @@ PD. Public evaluation covers all 17 PD tables and three of the eight LGD tables.
 **[appendix__03_rq2_when_and_why__02_lgd_gain_vs_properties](appendix/appendix__03_rq2_when_and_why__02_lgd_gain_vs_properties.pdf)** — `lgd_gain_vs_properties` — LGD: Five-fold CPT effect against table properties (E1)
 
 LGD. Public evaluation covers all 17 PD tables and three of the eight LGD tables. Both tasks reuse their trained checkpoints. Five-fold change of R² from reference CPT (E1, seed 42; CPT minus the original model on identical rows) per held-out credit table and base model (colour), against the number of rows (log scale), share of zero losses and the standardised property distance to the nearest training table of its partition. Tables with all five paired folds only.
+
+**[appendix__03_rq2_when_and_why__03_pd_transfer_matrix](appendix/appendix__03_rq2_when_and_why__03_pd_transfer_matrix.pdf)** — `pd_transfer_matrix` — PD: Which source tables help which targets (E7)
+
+PD. Public evaluation covers all 17 PD tables and three of the eight LGD tables. Both tasks reuse their trained checkpoints. Change of the monitored AUC of each credit target table (columns) from the start to the end of 2,500 updates of continued pretraining on one source table (rows; learning rate 1e-6), per base model (panels). Tables are numbered in the order of the accompanying key, the same number for a table as source and as target. Scored on one fixed context/query split of up to 10,000 rows per target with two preprocessing views. Blue: the target improved; red: it deteriorated; grey: unavailable or excluded (self-transfer and transfers between the two LendingClub vintages). One colour scale for all panels; not a five-fold evaluation.
+
+**[appendix__03_rq2_when_and_why__04_lgd_transfer_matrix](appendix/appendix__03_rq2_when_and_why__04_lgd_transfer_matrix.pdf)** — `lgd_transfer_matrix` — LGD: Which source tables help which targets (E7)
+
+LGD. Public evaluation covers all 17 PD tables and three of the eight LGD tables. Both tasks reuse their trained checkpoints. Change of the monitored R² of each credit target table (columns) from the start to the end of 2,500 updates of continued pretraining on one source table (rows; learning rate 1e-6), per base model (panels). Tables are numbered in the order of the accompanying key, the same number for a table as source and as target. Scored on one fixed context/query split of up to 10,000 rows per target with two preprocessing views. Blue: the target improved; red: it deteriorated; grey: unavailable or excluded (self-transfer and transfers between the two LendingClub vintages). One colour scale for all panels; not a five-fold evaluation.
+
+**[appendix__03_rq2_when_and_why__05_transfer_similarity](appendix/appendix__03_rq2_when_and_why__05_transfer_similarity.pdf)** — `transfer_similarity` — Transfer against source-target distance (E7)
+
+Public evaluation covers all 17 PD tables and three of the eight LGD tables. Both tasks reuse their trained checkpoints. Change of the monitored score of each credit target (AUC for PD, top; R² for LGD, bottom) after 2,500 updates of continued pretraining on one source table (learning rate 1e-6), against the distance between source and target in standardised property space (log rows, log features, categorical and missing shares, target summary), per base model (columns). Each point represents a source and target from different sources. ρ gives their Spearman correlation and p gives the two-sided Mantel test result from 2,000 permutations of the table labels. Each target is scored on one fixed monitor split.
 
 ## appendix/04_rq3_weight_change_results
 
@@ -117,7 +131,9 @@ Five-fold change per held-out credit table and base model (colour) against the t
 
 ## rq2/01_context_curves
 
-_No figures produced._
+**[rq2__01_context_curves__01_context_curves](rq2/rq2__01_context_curves__01_context_curves.pdf)** — `context_curves` — CPT gain against labelled context rows (E6)
+
+Five-fold change of the E1 CPT model over the original model against the number of labelled context rows (log scale), per task (rows; AUC for PD, R² for LGD) and base model (columns; TabPFN v2 is capped at 10,000 rows). Grey: one held-out credit table, up to its largest grid size. Coloured: equal-table mean over the tables that reach every plotted size (fixed cohort); dotted: E4 on the same cohort, shown only where every contributing table has all five E4 folds. Context prefixes, validation and test rows are identical for both models; tables with all five folds at a size only.
 
 ## rq2/02_when_and_why
 
@@ -128,6 +144,18 @@ PD. Five-fold change of AUC from reference CPT (E1, seed 42; CPT minus the origi
 **[rq2__02_when_and_why__02_lgd_gain_vs_properties](rq2/rq2__02_when_and_why__02_lgd_gain_vs_properties.pdf)** — `lgd_gain_vs_properties` — LGD: Five-fold CPT effect against table properties (E1)
 
 LGD. Five-fold change of R² from reference CPT (E1, seed 42; CPT minus the original model on identical rows) per held-out credit table and base model (colour), against the number of rows (log scale), share of zero losses and the standardised property distance to the nearest training table of its partition. Tables with all five paired folds only.
+
+**[rq2__02_when_and_why__03_pd_transfer_matrix](rq2/rq2__02_when_and_why__03_pd_transfer_matrix.pdf)** — `pd_transfer_matrix` — PD: Which source tables help which targets (E7)
+
+PD. Change of the monitored AUC of each credit target table (columns) from the start to the end of 2,500 updates of continued pretraining on one source table (rows; learning rate 1e-6), per base model (panels). Tables are numbered in the order of the accompanying key, the same number for a table as source and as target. Scored on one fixed context/query split of up to 10,000 rows per target with two preprocessing views. Blue: the target improved; red: it deteriorated; grey: unavailable or excluded (self-transfer and transfers between the two LendingClub vintages). One colour scale for all panels; not a five-fold evaluation.
+
+**[rq2__02_when_and_why__04_lgd_transfer_matrix](rq2/rq2__02_when_and_why__04_lgd_transfer_matrix.pdf)** — `lgd_transfer_matrix` — LGD: Which source tables help which targets (E7)
+
+LGD. Change of the monitored R² of each credit target table (columns) from the start to the end of 2,500 updates of continued pretraining on one source table (rows; learning rate 1e-6), per base model (panels). Tables are numbered in the order of the accompanying key, the same number for a table as source and as target. Scored on one fixed context/query split of up to 10,000 rows per target with two preprocessing views. Blue: the target improved; red: it deteriorated; grey: unavailable or excluded (self-transfer and transfers between the two LendingClub vintages). One colour scale for all panels; not a five-fold evaluation.
+
+**[rq2__02_when_and_why__05_transfer_similarity](rq2/rq2__02_when_and_why__05_transfer_similarity.pdf)** — `transfer_similarity` — Transfer against source-target distance (E7)
+
+Change of the monitored score of each credit target (AUC for PD, top; R² for LGD, bottom) after 2,500 updates of continued pretraining on one source table (learning rate 1e-6), against the distance between source and target in standardised property space (log rows, log features, categorical and missing shares, target summary), per base model (columns). Each point represents a source and target from different sources. ρ gives their Spearman correlation and p gives the two-sided Mantel test result from 2,000 permutations of the table labels. Each target is scored on one fixed monitor split.
 
 ## rq3/01_weight_change_training
 
