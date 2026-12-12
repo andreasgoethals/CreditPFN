@@ -40,12 +40,11 @@ COUNT_TEXT = {
     f"{ALL_TABLES['pd']} PD and {ALL_TABLES['lgd']} LGD": f"{PUBLIC_TABLES['pd']} PD and {PUBLIC_TABLES['lgd']} LGD",
 }
 SCOPE_LINE = "c2.use_tables('public')\n"
-INTRO = ("**Appendix: public tables only.** Every section below is the one of `notebooks/{source}.ipynb`, "
-         "recomputed on {pd} of {pd_all} PD and {lgd} of {lgd_all} LGD held-out tables. "
-         "LGD uses the original CPT checkpoints, whose training corpora included proprietary LGD tables. "
-         "With {lgd} LGD tables, LGD means rest on very few tables; the per-table rows "
-         "are the evidence. In the E7 transfer matrices, proprietary tables still appear as sources (they were "
-         "trained on) but no longer as targets.")
+INTRO = ("**Public-table sensitivity analysis.** We repeat `notebooks/{source}.ipynb` on {pd} of {pd_all} PD "
+         "and {lgd} of {lgd_all} LGD tables. PD uses the same observations, so standalone PD figures stay "
+         "in the main notebook. Read the LGD results table by table. The multi-table checkpoints still "
+         "include training on restricted LGD data. E7 restricts both sources and targets to public tables. "
+         "This subset reuses the main study's measurements and provides no independent replication.")
 
 
 def notebooks_root() -> Path:

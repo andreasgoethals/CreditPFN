@@ -340,6 +340,63 @@ def test_context_curve_fixed_cohort_and_full_pool():
     assert fig.axes[0].get_xscale() == "log"
 
 
+def test_context_plot_uses_only_shared_sizes_and_table_quartiles():
+    table = c2.context_table(syn.context())
+    curve = c2.context_cohort_curve(table)
+    fig, _ = _finished(r2.context_curves(table, curve, title="t"))
+    shown = fig._report_tables["fixed cohort curve"]
+    assert shown.fixed_cohort.all() and len(shown) < len(curve)
+    for row in shown.itertuples():
+        cells = table[(table.track == row.track) & (table.model == row.model) & ~table.full
+                      & (table.context_rows == row.context_rows)]
+        np.testing.assert_allclose([row.q25, row.q75], cells.gain.quantile([.25, .75]))
+    with pytest.raises(ValueError, match="Duplicate E6"):
+        c2.context_cohort_curve(pd.concat([table, table[~table.full].head(1)]))
+
+
+def test_matched_context_audit_preserves_differences_and_missing_pairs():
+    target = syn.finetune()
+    target["context_rows"] = target.available_context.clip(upper=10_000)
+    context = target[~target.finetuned].copy()
+    i, j = context.index[:2]
+    context.loc[i, "roc_auc"] += .005
+    context.loc[j, "context_rows"] -= 1
+    audit = c2.matched_context_audit(target, context)
+    assert audit.changed.sum() == 1
+    assert audit.matched.sum() == len(context) - 1
+    flagged = audit[audit.changed > 0].iloc[0]
+    assert flagged.max_abs_diff == pytest.approx(.005)
+    assert np.isnan(flagged.gain_e5) and np.isnan(flagged.gain_e6)
+    with pytest.raises(ValueError):
+        c2.matched_context_audit(target, pd.concat([context, context.iloc[[0]]]))
+
+
+def test_target_comparisons_require_unique_finite_complete_paired_folds():
+    rows = syn.finetune()
+    table = c2.finetune_table(rows)
+    with pytest.raises(ValueError, match="duplicate"):
+        c2.finetune_table(pd.concat([rows, rows.iloc[[0]]]))
+    changed = rows.copy()
+    changed.loc[0, "test_rows"] += 1
+    with pytest.raises(ValueError, match="split"):
+        c2.finetune_table(changed)
+    rows.loc[0, "roc_auc"] = np.inf
+    assert len(c2.finetune_table(rows)) == len(table) - 1
+    assert c2.finetune_summary(rows[~rows.finetuned]).empty
+
+
+def test_transfer_colour_scale_preserves_large_losses_and_zero():
+    long = c2.transfer_long(syn.transfer_trajectories("pd"), "pd")
+    long.loc[long[long.scope == "test"].index[0], "change"] = -2.7
+    fig, _ = _finished(r2.transfer_heatmaps(long, track="pd", title="t"))
+    images = [ax.images[0] for ax in fig.axes if ax.images]
+    assert len(images) > 1
+    for image in images:
+        assert image.norm is images[0].norm
+        np.testing.assert_allclose(image.norm([-2.7, 0, 2.7]), [0, .5, 1])
+        assert image.get_interpolation() == "nearest"
+
+
 def test_transfer_matrix_and_property_scatter(results):
     long = c2.transfer_long(syn.transfer_trajectories("pd"), "pd")
     assert set(long.successful_updates) == {2500}

@@ -37,6 +37,7 @@ import queue
 import sys
 import time
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -87,9 +88,9 @@ def _cell_sections(notebook: dict) -> dict[int, str]:
             for line in source.splitlines():
                 if line.startswith("#"):
                     heading = line.lstrip("#").strip()
-        elif cell.get("cell_type") == "code" and source.strip():
-            if "skip-execution" not in cell.get("metadata", {}).get("tags", []):
-                sections[index] = " ".join(heading.split())[:90]
+        elif (cell.get("cell_type") == "code" and source.strip()
+              and "skip-execution" not in cell.get("metadata", {}).get("tags", [])):
+            sections[index] = " ".join(heading.split())[:90]
     return sections
 
 
@@ -143,10 +144,8 @@ def _use_selector_event_loop() -> None:
     policy = getattr(asyncio, "WindowsSelectorEventLoopPolicy", None)
     if policy is None:
         return
-    try:
+    with suppress(Exception):  # event-loop policy is optional on newer Python versions
         asyncio.set_event_loop_policy(policy())
-    except Exception:                          # pragma: no cover — never worth failing a run
-        pass
 
 
 def _clear_code_outputs(notebook: dict) -> None:
@@ -198,7 +197,27 @@ def run_one(name: str, timeout: int = DEFAULT_TIMEOUT, *,
         if positions[cell_index] == len(sections):
             _emit(name, "saving")
 
-    client = NotebookClient(
+    class LocalNotebookClient(NotebookClient):
+        async def async_start_new_kernel_client(self):
+            # On Windows, opening the ZeroMQ channels before the new interpreter binds
+            # can leave a live kernel with an unresponsive shell. Wait only for our own
+            # local kernel's last listener. nbclient still performs its full handshake.
+            if sys.platform == "win32" and self.km.transport == "tcp" and self.km.ip == "127.0.0.1":
+                import asyncio
+                deadline = time.monotonic() + min(30, self.startup_timeout)
+                while time.monotonic() < deadline and await self.km.is_alive():
+                    try:
+                        _, writer = await asyncio.wait_for(
+                            asyncio.open_connection(self.km.ip, self.km.hb_port), timeout=0.5)
+                    except OSError:
+                        await asyncio.sleep(0.1)
+                    else:
+                        writer.close()
+                        await writer.wait_closed()
+                        break
+            return await super().async_start_new_kernel_client()
+
+    client = LocalNotebookClient(
         nb, timeout=timeout, kernel_name="python3",
         resources={"metadata": {"path": str(REPO_ROOT)}},   # so `from src...` resolves
         allow_errors=False,

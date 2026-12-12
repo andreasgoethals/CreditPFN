@@ -71,6 +71,7 @@ def property_figure(properties: dict[str, pd.DataFrame]):
              "max_abs_spearman": "Max. |Spearman ρ|"}
     fig, axes = plt.subplots(2, len(names), sharey="col", figsize=style.rows_figsize(2))
     rng = np.random.default_rng(0)
+    medians = []
     for row, track in enumerate(("pd", "lgd")):
         frame = properties[track]
         axes[row, 0].set_ylabel(track.upper())
@@ -85,11 +86,17 @@ def property_figure(properties: dict[str, pd.DataFrame]):
                            s=style.TABLE_POINT_SIZE, color=style.DOMAIN_COLORS[group],
                            marker=style.DOMAIN_MARKERS[group], alpha=style.POINT_ALPHA,
                            label=style.DOMAIN_LABELS[group])
+                medians.append(dict(track=track, group=group, property=name, tables=len(values),
+                                    median=values.median()))
                 ax.hlines(values.median(), i - 0.3, i + 0.3, color=style.DOMAIN_COLORS[group],
                           lw=style.MEAN_CURVE_LINE)
             ax.set_xticks([])
             ax.set_xlim(-0.6, len(style.DOMAIN_MARKERS) - 0.4)
     axes[0, 0].legend()
+    fig._report_tables = {"Property medians": pd.DataFrame(medians),
+                          "Individual properties": pd.concat([frame.assign(track=track)
+                              for track, frame in properties.items()], ignore_index=True)[
+                              ["track", "dataset_id", "group", *names]]}
     fig.suptitle("Credit tables, matched controls and retention tables")
     return fig
 
@@ -97,22 +104,53 @@ def property_figure(properties: dict[str, pd.DataFrame]):
 def target_figure(tables_lgd: list[dict], properties_lgd: pd.DataFrame):
     fig, axes = plt.subplots(1, 2, figsize=style.figsize(style.WIDTH_FULL, 0.45))
     grid = np.linspace(0, 1, 201)
-    for t in tables_lgd:
-        z = np.sort(dc.normalised_target(t["y"]))
-        ecdf = np.searchsorted(z, grid, side="right") / len(z)
-        credit = t["group"] == "credit"   # credit curves on top: they are the subject
-        axes[0].plot(grid, ecdf, color=style.DOMAIN_COLORS[t["group"]], linestyle=style.DOMAIN_LINES[t["group"]],
-                     lw=style.TABLE_CURVE_LINE * (1.6 if credit else 1), alpha=0.9 if credit else 0.45,
-                     zorder=3 if credit else 2)
+    summaries = []
+    for group in style.DOMAIN_MARKERS:
+        curves = []
+        for table in tables_lgd:
+            if table["group"] != group:
+                continue
+            z = np.sort(dc.normalised_target(table["y"]))
+            if not len(z) or not np.isfinite(z).all():
+                raise ValueError("The sampled regression target must contain finite values")
+            curves.append(np.searchsorted(z, grid, side="right") / len(z))
+        if not curves:
+            continue
+        median = np.median(curves, axis=0)
+        summaries.append(pd.DataFrame(dict(group=group, tables=len(curves), value=grid, median_cdf=median)))
+        axes[0].plot(grid, median, color=style.DOMAIN_COLORS[group], linestyle=style.DOMAIN_LINES[group],
+                     marker=style.DOMAIN_MARKERS[group], markevery=40, markersize=style.CONTEXT_MARKER_SIZE,
+                     linewidth=style.MEAN_CURVE_LINE)
     axes[0].set_xlabel("Target, rescaled to [0, 1]")
     axes[0].set_ylabel("Cumulative share of rows")
     axes[0].set_xticks([0, 0.5, 1])
     axes[0].set_yticks([0, 0.5, 1])
-    axes[0].set_title("Target per table")
-    _scatter(axes[1], properties_lgd, "share_at_min", "share_at_max")
-    axes[1].set_xlabel("Share of rows at the minimum")
-    axes[1].set_ylabel("Share at the maximum")
+    axes[0].set_title("Median cumulative share")
+    # Each finite sample contains at least one observation at each observed bound.
+    # Percentages span four orders of magnitude, so a linear scale hides the controls.
+    mass = properties_lgd[["dataset_id", "group", "share_at_min", "share_at_max"]].copy()
+    mass["min_pct"] = mass.share_at_min * 100
+    mass["max_pct"] = mass.share_at_max * 100
+    if not mass[["min_pct", "max_pct"]].gt(0).all().all():
+        raise ValueError("Both observed target bounds must have positive mass")
+    _scatter(axes[1], mass, "min_pct", "max_pct")
+    axes[1].set_xscale("log")
+    axes[1].set_yscale("log")
+    # Use the same feasible range on both axes. Values are percentages, bounded by 100.
+    lower = mass[["min_pct", "max_pct"]].min().min()
+    low = 10. ** np.floor(np.log10(lower * .8))
+    limits = (low, 100.)
+    axes[1].set_xlim(*limits)
+    axes[1].set_ylim(*limits)
+    ticks = [v for v in (.01, .1, 1, 10, 100) if v >= low]
+    for setter in (axes[1].set_xticks, axes[1].set_yticks):
+        setter(ticks, [f"{value:g}" for value in ticks])
+    axes[1].minorticks_off()
+    axes[1].set_xlabel("At minimum (%, log scale)")
+    axes[1].set_ylabel("At maximum (%, log scale)")
     axes[1].set_title("Point masses at the bounds")
     axes[1].legend(frameon=False, fontsize=style.ANNOTATION_SIZE, loc="upper right")
+    fig._report_tables = {"Median cumulative shares": pd.concat(summaries, ignore_index=True),
+                          "Target boundary mass": mass}
     fig.suptitle("LGD targets versus non-credit regression targets")
     return fig

@@ -8,13 +8,23 @@ import pandas as pd
 from matplotlib.collections import PathCollection
 from matplotlib.container import BarContainer
 
-from src.data.dataset_names import display_frame, redact_private_names
+from src.data.dataset_names import (
+    PUBLIC_CREDIT_TABLES,
+    display_frame,
+    display_name,
+    redact_private_names,
+)
 from src.visualize.style import model_label
 
 
 def display_table(frame):
     """Apply reader-facing aliases only after analytical joins are complete."""
-    result = display_frame(frame.copy())
+    # Resolve track-specific names before the common redaction pass strips registry prefixes.
+    result = frame.copy()
+    for column in result.select_dtypes(include=["object", "string"]):
+        result[column] = result[column].map(
+            lambda v: display_name(v) if isinstance(v, str) and v in PUBLIC_CREDIT_TABLES else v)
+    result = display_frame(result)
     for column in result.select_dtypes(include=["object", "string"]):
         result[column] = result[column].map(model_label)
     result.index = [model_label(redact_private_names(str(x))) for x in result.index]
@@ -121,6 +131,7 @@ class NotebookReport:
 
     def table(self, label, frame):
         from html import escape
+
         from IPython.display import HTML, display
         safe = display_table(frame)
         display(HTML(f"<strong>{escape(str(label))}</strong>"))

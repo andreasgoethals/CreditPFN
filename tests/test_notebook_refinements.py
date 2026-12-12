@@ -130,6 +130,40 @@ def test_exposure_merges_equal_markers_and_labels_step_share_ratio():
     assert {text.get_color() for text in ax.texts} == {style.color("improvement"), style.color("deterioration")}
 
 
+def test_partition_exposure_uses_the_two_design_caps_and_omits_held_out_tables():
+    data = pd.DataFrame(dict(track="pd", dataset_id=list("abcd"), rows=[500, 3000, 13000, 54000]))
+    parts = pd.DataFrame(dict(track="pd", dataset=list("abcd"), fold=range(1, 5)))
+    largest, detail = corpus.partition_exposure(data, parts)
+    assert len(largest) == 8 and len(detail) == 24
+    assert not (detail.dataset_id == detail.held_out.map(dict(enumerate("abcd", 1)))).any()
+    assert set(detail.episode_cap) == {10_000, 26_000}
+    for _, values in detail.groupby(["episode_cap", "held_out"]):
+        assert values.one_sample_step_share.sum() == pytest.approx(1)
+        assert values.full_pass_step_share.sum() == pytest.approx(1)
+    first = largest[largest.held_out == 1].set_index("episode_cap")
+    assert first.loc[10_000, "full_pass_step_share"] == pytest.approx(6 / (1 + 2 + 6))
+    assert first.loc[26_000, "full_pass_step_share"] == pytest.approx(3 / (1 + 1 + 3))
+    assert corpus.partition_exposure(data.iloc[1:], parts)[0].empty
+
+
+def test_target_comparison_weights_tables_equally_and_records_unpooled_boundary_mass():
+    from src.visualize import domain
+    tables = [dict(group="credit", y=np.array([0., 1.])),
+              dict(group="credit", y=np.r_[np.zeros(9), 1.])]
+    props = pd.DataFrame(dict(group="credit", dataset_id=["a", "b"], share_at_min=[.5, .9],
+                              share_at_max=[.5, .1]))
+    fig = domain.target_figure(tables, props)
+    values = fig._report_tables["Median cumulative shares"]
+    assert values.median_cdf.iloc[0] == pytest.approx(.7)
+    assert values.median_cdf.iloc[-1] == 1
+    assert np.allclose(fig.axes[0].lines[0].get_ydata(), values.median_cdf)
+    assert len(fig._report_tables["Target boundary mass"]) == 2
+    assert fig.axes[1].get_xscale() == fig.axes[1].get_yscale() == "log"
+    assert fig.axes[1].get_xlim()[1] == fig.axes[1].get_ylim()[1] == 100
+    np.testing.assert_allclose(fig.axes[1].collections[0].get_offsets(), [[50, 50], [90, 10]])
+    plt.close(fig)
+
+
 def test_lgd_histograms_include_dataset_mean_and_median(monkeypatch):
     import src.data.preprocessing as prep
     monkeypatch.setattr(prep,"DATASET_METADATA", {"synthetic":{"track":"lgd","target_column":"y"}})

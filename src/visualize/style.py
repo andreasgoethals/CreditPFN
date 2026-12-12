@@ -134,8 +134,8 @@ _PROJECT_RC: dict = {
     "ytick.major.size": 2.5,
     "xtick.major.width": 0.6,
     "ytick.major.width": 0.6,
-    "figure.constrained_layout.h_pad": 0.03,
-    "figure.constrained_layout.w_pad": 0.03,
+    "figure.constrained_layout.h_pad": 0.045,
+    "figure.constrained_layout.w_pad": 0.04,
     # NOTE: no `savefig.bbox` or font-type entries here on purpose — `_RC` above already
     # sets them, and its comment explains why "tight" is the wrong choice for a figure
     # drawn at a declared page width.
@@ -538,6 +538,15 @@ START_LABELS = {"original": "Original", "cpt": "CPT", "noncredit_cpt": "Non-cred
 #: Markers for a measured value versus a summary of measured values.
 MEAN_MARKER = "D"
 MEAN_MARKER_SIZE = 28
+CONTEXT_MARKER_SIZE = 3
+STRIP_OFFSETS = (-0.32, 0.0)
+STRIP_MEAN_OFFSET = 0.26
+POLICY_OFFSET = 0.12
+POLICY_MARKERS = {"BF16": "v", "FP16": "o", "FP16 + FP32 norms": "s"}
+EFFECT_LINEAR_WIDTH = 0.002  # asinh scale, in AUC or R² units
+MISSING_CELL = "#BCBCBC"
+MAX_LABELLED_MATRIX = 4
+EFFECT_TICKS = (-1, -.1, -.01, -.002, 0., .002, .01, .1, 1.)
 TABLE_MARKER_SIZE = 9
 FILLED_ALPHA = 0.9
 HOLLOW_FACE = "white"
@@ -549,6 +558,13 @@ BASELINE_LINE = dict(color=COLORS["linear"], linewidth=0.9, linestyle="--")
 CMAP_SHARE = "RdBu"
 ORDERED_CMAP = "viridis"
 ORDERED_RANGE = (0.0, 0.82)     # the yellow end of viridis is unreadable on white paper
+
+
+def contrast_ink(rgba) -> str:
+    """Choose the more legible of black and white using relative sRGB luminance."""
+    linear = [v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in rgba[:3]]
+    luminance = sum(ch * weight for ch, weight in zip(linear, (.2126, .7152, .0722)))
+    return HOLLOW_FACE if 1.05 / (luminance + .05) > (luminance + .05) / .05 else COLORS["mean"]
 
 
 def ordered(names) -> dict:

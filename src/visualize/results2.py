@@ -15,7 +15,8 @@ from __future__ import annotations
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from matplotlib.ticker import MaxNLocator
+from matplotlib.colors import AsinhNorm
+from matplotlib.ticker import MaxNLocator, NullLocator
 
 from src.data.dataset_names import display_name
 from src.visualize import style
@@ -307,7 +308,7 @@ def primary_forest(primary: pd.DataFrame, retention: pd.DataFrame | None = None,
     panels = [(t, m) for t in TRACKS for m in dict.fromkeys(primary[primary.track == t].metric)]
     models = _models(primary)
     fig, axes = plt.subplots(1, len(panels), squeeze=False, sharey=True,
-                             figsize=style.figsize(style.WIDTH_FULL, 0.40 if _empty(contrast) else 0.50))
+                             figsize=style.figsize(style.WIDTH_FULL, 0.55 if _empty(contrast) else 0.72))
     hollow = squares = False
     for ax, (track, metric) in zip(axes[0], panels):
         rows = [(primary[(primary.track == track) & (primary.metric == metric)], "credit")]
@@ -333,25 +334,37 @@ def primary_forest(primary: pd.DataFrame, retention: pd.DataFrame | None = None,
                 squares = squares or kind == "contrast"
                 credit = kind == "credit"
                 if credit and str(row.get("decision", "")) in ("better", "worse"):
-                    ax.annotate("*", (row.high, y), xytext=(2, -2), textcoords="offset points",
-                                fontsize=style.ANNOTATION_SIZE + 2, color=color, va="center")
+                    positive = row["mean"] > 0
+                    ax.annotate("*", (row.high if positive else row.low, y),
+                                xytext=(2 if positive else -2, -2), textcoords="offset points",
+                                ha="left" if positive else "right", va="center",
+                                fontsize=style.ANNOTATION_SIZE + 2, color=style.COLORS["mean"])
         _zero(ax, "x")
         ax.set_yticks(range(len(models)), models)
         ax.set_ylim(len(models) - 0.5, -0.5)
+        ax.set_xscale("asinh", linear_width=style.EFFECT_LINEAR_WIDTH)
+        ax.margins(x=.12)
         ax.set_title(f"{TRACK_NAME[track]}: {OUTCOME_LABELS.get(metric, METRIC_LABELS.get(metric, metric))}")
-        ax.xaxis.set_major_locator(MaxNLocator(nbins=3))
-        ax.xaxis.set_major_formatter(lambda value, _: f"{1000 * value:g}")
+        low, high = ax.get_xlim()
+        ticks = [v for v in style.EFFECT_TICKS if low <= v <= high]
+        if len(ticks) > 4:
+            ticks = [v for v in ticks if abs(v) != style.EFFECT_LINEAR_WIDTH]
+        ax.set_xticks(ticks, [f"{v*1000:g}" for v in ticks])
+        ax.xaxis.set_minor_locator(NullLocator())
         ax.grid(axis="x", alpha=0.25)
         ax.set_xlabel("Gain × 10³")
     ref = style.COLORS["mean"]
-    _proxy_point(axes[0, 0], "Held-out credit tables (*: Holm-adjusted p < 0.05)", color=ref, s=style.POINT_SIZE)
+    label = "Held-out credit tables"
+    if "decision" in primary and primary.decision.isin(["better", "worse"]).any():
+        label += " (* Holm-adjusted p < 0.05)"
+    _proxy_point(axes[0, 0], label, color=ref, s=style.POINT_SIZE)
     if hollow:
         _proxy_point(axes[0, 0], "Non-credit retention tables", facecolors=style.HOLLOW_FACE, edgecolors=ref,
                      s=style.POINT_SIZE)
     if squares:
         _proxy_point(axes[0, 0], "Credit CPT minus non-credit CPT (E1 − E4), held-out credit",
                      marker=style.CONTRAST_MARKER, color=ref, s=style.POINT_SIZE)
-    _proxy_line(axes[0, 0], "95% bootstrap interval", color=ref, linewidth=style.INTERVAL_LINE)
+    _proxy_line(axes[0, 0], "95% bootstrap interval · asinh scale", color=ref, linewidth=style.INTERVAL_LINE)
     axes[0, 0].legend()
     fig.suptitle(title)
     return _report(fig, primary_endpoint=primary, retention=retention, domain_contrast=contrast)
@@ -375,9 +388,10 @@ def precision_effect(paired: pd.DataFrame, *, title: str):
         for row in summary[summary.track == track].itertuples():
             y = models.index(row.model)
             color = style.model_color(row.model)
-            ax.plot([row.reference, row.alternative], [y, y], color=color, linewidth=style.INTERVAL_LINE)
-            ax.scatter(row.reference, y, s=style.POINT_SIZE, facecolors=style.HOLLOW_FACE, edgecolors=color, zorder=3)
-            ax.scatter(row.alternative, y, s=style.POINT_SIZE, color=color, marker=style.CONTRAST_MARKER, zorder=3)
+            top, bottom = y - style.POLICY_OFFSET, y + style.POLICY_OFFSET
+            ax.plot([row.reference, row.alternative], [top, bottom], color=color, linewidth=style.INTERVAL_LINE)
+            ax.scatter(row.reference, top, s=style.POINT_SIZE, facecolors=style.HOLLOW_FACE, edgecolors=color, zorder=3)
+            ax.scatter(row.alternative, bottom, s=style.POINT_SIZE, color=color, marker=style.CONTRAST_MARKER, zorder=3)
         _zero(ax, "x")
         ax.set_yticks(range(len(models)), models)
         ax.set_ylim(len(models) - 0.5, -0.5)
@@ -393,34 +407,55 @@ def precision_effect(paired: pd.DataFrame, *, title: str):
 
 
 def adaptation_by_size(table: pd.DataFrame, *, title: str):
-    """Rows: the three E5 contrasts (CPT alone, fine-tuning alone, CPT on top of fine-tuning);
-    columns: task. Per held-out table and model, the five-fold change against the table's labelled
-    context rows (log scale), coloured by model."""
+    """E5, with a separate strip per model. Keep every portfolio and give its mean a separate lane.
+
+    The labelled-pool size bands remain in the accompanying table. The horizontal asinh scale
+    preserves the sign and zero while keeping both small differences and large losses visible.
+    """
     if _empty(table) or "context_rows" not in table:
         return None
     tracks = [t for t in TRACKS if t in set(table.track)]
     models = _models(table)
-    fig, axes = plt.subplots(len(ADAPTATION_ROWS), len(tracks), squeeze=False, sharex="col", sharey="col",
-                             figsize=(style.WIDTH_FULL, _height(len(ADAPTATION_ROWS), style.ROW_HEIGHT * 0.95)))
+    if table.duplicated(["track", "model", "dataset_id"]).any():
+        raise ValueError("Expected one E5 contrast per held-out table and model")
+    columns = [column for column, _ in ADAPTATION_ROWS]
+    means = table.groupby(["track", "model"])[columns].mean().reset_index()
+    fig, axes = plt.subplots(len(ADAPTATION_ROWS), len(tracks), squeeze=False, sharex="col", sharey=True,
+                             figsize=style.rows_figsize(len(ADAPTATION_ROWS)))
     for c, track in enumerate(tracks):
         sub = table[table.track == track]
         for r, (column, label) in enumerate(ADAPTATION_ROWS):
             ax = axes[r, c]
+            _zero(ax, "x")
+            ax.set_xscale("asinh", linear_width=style.EFFECT_LINEAR_WIDTH)
+            ax.set_yticks(range(len(models)), models)
+            ax.set_ylim(len(models) - .35, -.6)
+            ax.grid(axis="y", visible=False)
+            ax.set_title(f"{TRACK_NAME[track]} · {label}")
             for k, model in enumerate(models):
-                m = sub[sub.model == model]
-                ax.scatter(m.context_rows * (1 + 0.04 * (k - 1.5)), m[column], s=style.TABLE_POINT_SIZE,
-                           color=style.model_color(model), alpha=style.POINT_ALPHA, linewidths=0)
-            _zero(ax)
-            ax.set_xscale("log")
-            if r == 0:
-                ax.set_title(TRACK_NAME[track])
-            if r == len(ADAPTATION_ROWS) - 1:
-                ax.set_xlabel("Labelled context rows of the table")
-            ax.set_ylabel(f"{label}\nΔ {SCORE[track]}" if c == 0 else f"Δ {SCORE[track]}")
-    _model_proxies(axes[0, 0], models)
+                values = sub.loc[sub.model == model, column].dropna().sort_values().to_numpy()
+                if not len(values):
+                    continue
+                # Cycle through three vertical positions so close neighbours stay distinct.
+                offsets = np.resize(np.linspace(*style.STRIP_OFFSETS, 3), len(values))
+                color = style.model_color(model)
+                ax.scatter(values, k + offsets, s=style.TABLE_MARKER_SIZE, color=color,
+                           alpha=style.POINT_ALPHA, linewidths=0)
+                ax.scatter(values.mean(), k + style.STRIP_MEAN_OFFSET, color=color, marker=style.MEAN_MARKER,
+                           edgecolors=style.COLORS["mean"], linewidths=style.CONNECTOR_LINE, s=style.POINT_SIZE)
+        bottom = axes[-1, c]
+        low, high = bottom.get_xlim()
+        ticks = [v for v in style.EFFECT_TICKS if low <= v <= high]
+        bottom.set_xticks(ticks, [f"{v*1000:g}" for v in ticks])
+        bottom.xaxis.set_minor_locator(NullLocator())
+        bottom.set_xlabel(f"Δ {SCORE[track]} × 10³ (asinh scale)")
+    ink = style.COLORS["mean"]
+    _proxy_point(axes[0, 0], "Held-out table", color=ink, s=style.TABLE_MARKER_SIZE)
+    _proxy_point(axes[0, 0], "Equal-table mean", color=ink, marker=style.MEAN_MARKER, s=style.POINT_SIZE)
     axes[0, 0].legend()
     fig.suptitle(title)
-    return _report(fig, per_table=table)
+    return _report(fig, per_table=table, equal_table_means=means)
+
 
 def leaderboard(board: pd.DataFrame, *, track: str, title: str):
     """Three panels sharing the method rows (sorted by Elo): TabArena-style Elo with its 95%
@@ -509,28 +544,27 @@ def metric_profile_heatmap(profiles: dict, *, title: str):
 
 
 def precision_agreement(agreement: pd.DataFrame, *, title: str, threshold: float = 0.9):
-    """One panel per task. Rows: base model; one point per training table: the cosine between the
-    mixed-precision and the FP32 gradient at update zero on the identical episode (1 = same
-    direction). Colour and marker: candidate precision; the dashed line marks ``threshold``."""
+    """Median and range of update-zero gradient cosines per measured policy and model."""
     if _empty(agreement) or not np.isfinite(agreement.gradient_cosine.to_numpy(dtype=float)).any():
         return None
     tracks = [t for t in TRACKS if t in set(agreement.track)]
-    precisions = list(dict.fromkeys(agreement.precision))
-    palette = style.ordered(precisions)
-    markers = dict(zip(precisions, ("v", "o", "s", "^")))
+    precisions = sorted(agreement.precision.unique())
+    palette = style.ordered(list(style.POLICY_MARKERS))
+    markers = style.POLICY_MARKERS
     fig, axes = plt.subplots(1, len(tracks), squeeze=False, sharex=True, sharey=True,
-                             figsize=style.figsize(style.WIDTH_FULL, 0.42))
+                             figsize=style.figsize(style.WIDTH_FULL, 0.52))
     models = _models(agreement)
-    offsets = np.linspace(-0.18, 0.18, len(precisions)) if len(precisions) > 1 else [0.0]
+    offsets = np.linspace(-0.24, 0.24, len(precisions)) if len(precisions) > 1 else [0.0]
     for ax, track in zip(axes[0], tracks):
         sub = agreement[agreement.track == track].dropna(subset=["gradient_cosine"])
         for i, model in enumerate(models):
             for offset, precision in zip(offsets, precisions):
                 v = sub[(sub.model == model) & (sub.precision == precision)].gradient_cosine.to_numpy()
                 if len(v):
-                    ax.scatter(v, i + offset + _jitter(len(v), seed=i) * 0.5, s=style.TABLE_MARKER_SIZE * 1.4,
-                               color=palette[precision], marker=markers[precision], alpha=style.FILLED_ALPHA,
-                               linewidths=0)
+                    color = palette.get(precision, style.color(precision))
+                    ax.hlines(i + offset, v.min(), v.max(), color=color, linewidth=style.INTERVAL_LINE)
+                    ax.scatter(np.median(v), i + offset, s=style.POINT_SIZE, color=color,
+                               marker=markers.get(precision, "D"), linewidths=0, zorder=3)
         ax.axvline(threshold, color=style.COLORS["mean"], linestyle="--", linewidth=0.8)
         ax.axvline(1.0, **style.ZERO_LINE)
         ax.set_yticks(range(len(models)), models)
@@ -539,13 +573,13 @@ def precision_agreement(agreement: pd.DataFrame, *, title: str, threshold: float
         ax.set_title(TRACK_NAME[track])
         ax.set_xlabel("Cosine with the FP32 gradient")
     for precision in precisions:
-        _proxy_point(axes[0, 0], precision, color=palette[precision], marker=markers[precision],
-                     s=style.TABLE_MARKER_SIZE * 1.4)
+        _proxy_point(axes[0, 0], precision, color=palette.get(precision, style.color(precision)),
+                     marker=markers.get(precision, "D"), s=style.POINT_SIZE)
     _proxy_line(axes[0, 0], f"Cosine {threshold:g}", color=style.COLORS["mean"], linestyle="--", linewidth=0.8)
     axes[0, 0].legend()
     fig.suptitle(title)
     summary = (agreement.groupby(["track", "model", "precision", "role"]).gradient_cosine
-               .agg(tables="size", compared="count", minimum="min", median="median",
+               .agg(tables="size", compared="count", minimum="min", median="median", maximum="max",
                     below_threshold=lambda v: int((v < threshold).sum())).reset_index())
     return _report(fig, precision_summary=summary, precision_agreement=agreement)
 
@@ -683,48 +717,56 @@ def episode_matched_context(gains: pd.DataFrame, *, title: str):
 
 
 def context_curves(table: pd.DataFrame, curve: pd.DataFrame, *, title: str):
-    """Rows: task; columns: model. Per-table gain of the CPT model over the original at each number
-    of labelled context rows (thin grey, up to each table's largest size) and the equal-table mean
-    over the tables that reach every plotted size (the fixed cohort). When E4 was scored, the
-    fixed-cohort mean gain of the non-credit CPT model is drawn in the same colour, dotted."""
+    """Compare E1 and E4 against the original on the common E6 grid used for slopes."""
     if _empty(table) or _empty(curve):
         return None
-    t = table[~table.full]
     cv = curve[curve.fixed_cohort]
-    tracks = [k for k in TRACKS if k in set(t.track) and k in set(cv.track)]
+    tracks = [k for k in TRACKS if k in set(cv.track)]
     if not tracks:
         return None
-    models = _models(t)
-    fig, axes = plt.subplots(len(tracks), len(models), sharex=True, sharey="row", squeeze=False,
-                             figsize=(style.WIDTH_FULL, _height(len(tracks), style.ROW_HEIGHT * 1.25)))
+    models = _models(cv)
+    fig, axes = plt.subplots(len(tracks), len(models), sharex="row", sharey="row", squeeze=False,
+                             figsize=style.rows_figsize(len(tracks)))
+    ink = style.COLORS["mean"]
     for r, track in enumerate(tracks):
         for c, model in enumerate(models):
             ax = axes[r, c]
-            for _, s in t[(t.track == track) & (t.model == model)].groupby("dataset_id"):
-                s = s.sort_values("context_rows")
-                ax.plot(s.context_rows, s.gain, color=style.CONNECTOR_COLOR, linewidth=style.TABLE_CURVE_LINE)
             m = cv[(cv.track == track) & (cv.model == model)].sort_values("context_rows")
-            ax.plot(m.context_rows, m.gain, color=style.model_color(model), linewidth=style.MEAN_CURVE_LINE)
-            if "noncredit_gain" in m and m.noncredit_gain.notna().any():
-                ax.plot(m.context_rows, m.noncredit_gain, color=style.model_color(model),
-                        linewidth=style.MEAN_CURVE_LINE, linestyle=style.START_LINESTYLES["noncredit_cpt"])
+            if m.empty:
+                ax.set_visible(False)
+                continue
+            x = m.context_rows.to_numpy()
+            color = style.model_color(model)
             _zero(ax)
-            ax.set_xscale("log")
+            ax.fill_between(x, m.q25, m.q75, color=color, alpha=style.SEED_BAND_ALPHA, linewidth=0)
+            ax.plot(x, m.gain, color=color, linewidth=style.MEAN_CURVE_LINE, marker="o",
+                    markersize=style.CONTEXT_MARKER_SIZE)
+            if "noncredit_gain" in m and m.noncredit_gain.notna().any():
+                ax.plot(x, m.noncredit_gain, color=ink, linewidth=style.INTERVAL_LINE,
+                        linestyle=style.START_LINESTYLES["noncredit_cpt"], marker=style.CONTRAST_MARKER,
+                        markersize=style.CONTEXT_MARKER_SIZE, markerfacecolor=style.HOLLOW_FACE)
+            ax.set_xscale("log", base=2)
+            loc = np.unique(np.linspace(0, len(x) - 1, min(len(x), 3)).round().astype(int))
+            ax.set_xticks(x[loc], [f"{v:g}" for v in x[loc]])
+            ax.yaxis.set_major_locator(MaxNLocator(nbins=4))
+            ax.yaxis.set_major_formatter(lambda value, _: f"{1000 * value:g}")
             if r == 0:
                 ax.set_title(model)
-        axes[r, 0].set_ylabel(f"{TRACK_NAME[track]}: Δ {SCORE[track]}")
+        axes[r, 0].set_ylabel(f"{TRACK_NAME[track]} · Δ {SCORE[track]} × 10³")
     for ax in axes[-1]:
         ax.set_xlabel("Context rows")
-    _proxy_line(axes[0, 0], "Single table", color=style.CONNECTOR_COLOR, linewidth=style.TABLE_CURVE_LINE)
-    _proxy_line(axes[0, 0], "Equal-table mean, fixed cohort", color=style.COLORS["mean"],
+    first = next(ax for ax in axes.flat if ax.get_visible())
+    _proxy_line(first, "Credit CPT", color=ink, marker="o", markersize=style.CONTEXT_MARKER_SIZE,
                 linewidth=style.MEAN_CURVE_LINE)
     if "noncredit_gain" in cv and cv.noncredit_gain.notna().any():
-        _proxy_line(axes[0, 0], "Same, non-credit CPT (E4)", color=style.COLORS["mean"],
-                    linewidth=style.MEAN_CURVE_LINE, linestyle=style.START_LINESTYLES["noncredit_cpt"])
-    axes[0, 0].legend()
+        _proxy_line(first, "Non-credit CPT", color=ink, marker=style.CONTRAST_MARKER,
+                    markerfacecolor=style.HOLLOW_FACE, markersize=style.CONTEXT_MARKER_SIZE,
+                    linewidth=style.INTERVAL_LINE, linestyle=style.START_LINESTYLES["noncredit_cpt"])
+    first.fill_between([], [], [], color=ink, linewidth=0, alpha=style.SEED_BAND_ALPHA,
+                       label="Credit CPT, middle 50% of tables")
+    first.legend()
     fig.suptitle(title)
-    return _report(fig, fixed_cohort_curve=cv, per_table=t)
-
+    return _report(fig, fixed_cohort_curve=cv)
 
 
 def context_slopes(summary: pd.DataFrame, *, title: str):
@@ -859,28 +901,44 @@ def transfer_heatmaps(long: pd.DataFrame, *, track: str, title: str):
     nrows = int(np.ceil(len(models) / ncols))
     fig, axes = plt.subplots(nrows, ncols, squeeze=False, figsize=(style.WIDTH_FULL, style.MAX_HEIGHT))
     cmap = plt.get_cmap(style.CMAP_DIVERGING).copy()
-    cmap.set_bad(style.color("annotation"), alpha=0.15)
+    cmap.set_bad(style.MISSING_CELL)
+    norm = AsinhNorm(linear_width=style.EFFECT_LINEAR_WIDTH, vmin=-extent, vmax=extent)
     image = None
     for k, model in enumerate(models):
         ax = axes.ravel()[k]
-        matrix = (sub[sub.model == model].pivot_table(index="source", columns="target", values="change")
+        matrix = (sub[sub.model == model].pivot(index="source", columns="target", values="change")
                   .reindex(index=sources, columns=targets))
-        image = ax.imshow(np.ma.masked_invalid(matrix.to_numpy(dtype=float)), cmap=cmap, vmin=-extent,
-                          vmax=extent, aspect="auto")
+        image = ax.imshow(np.ma.masked_invalid(matrix.to_numpy(dtype=float)), cmap=cmap, norm=norm,
+                          interpolation="nearest", aspect="auto")
+        if max(matrix.shape) <= style.MAX_LABELLED_MATRIX:
+            for (i, j), change in np.ndenumerate(matrix.to_numpy(dtype=float)):
+                if np.isfinite(change):
+                    ax.text(j, i, f"{1000 * change:+.2f}", ha="center", va="center",
+                            fontsize=style.ANNOTATION_SIZE,
+                            color=style.contrast_ink(cmap(norm(change))))
         ax.grid(False)
         ax.set_title(model)
         row, col = divmod(k, ncols)
         ax.set_yticks(range(len(sources)), [codes[s] for s in sources] if col == 0 else [])
+        if len(sources) > style.MAX_PANELS and col == 0:
+            ax.set_yticks(range(0, len(sources), 2), [codes[s] for s in sources[::2]])
         ax.set_xticks(range(len(targets)), [codes[t] for t in targets] if row == nrows - 1 or
                       k + ncols >= len(models) else [])
-        ax.tick_params(length=0, labelsize=style.ANNOTATION_SIZE - 1)
+        ax.tick_params(length=0, labelsize=style.ANNOTATION_SIZE)
+        if len(targets) > style.MAX_PANELS and row == nrows - 1:
+            ax.set_xticks(range(0, len(targets), 2), [codes[t] for t in targets[::2]])
         if col == 0:
             ax.set_ylabel("Source table (number)")
         if row == nrows - 1:
             ax.set_xlabel("Target table (number)")
     for ax in axes.ravel()[len(models):]:
         ax.set_visible(False)
-    fig.colorbar(image, ax=axes.ravel().tolist(), label=f"Δ {SCORE[track]} (monitor)", shrink=0.8)
+    ticks = [v for v in style.EFFECT_TICKS if abs(v) < extent]
+    if len(ticks) < 3:
+        ticks = [-extent, 0., extent]
+    bar = fig.colorbar(image, ax=axes.ravel().tolist(), label=f"Δ {SCORE[track]} × 10³ (asinh scale)",
+                       shrink=0.9, ticks=ticks, format=lambda v, _: f"{v * 1000:g}")
+    bar.minorticks_off()
     fig.suptitle(title)
     key = pd.DataFrame([dict(number=int(n), table=display_name(t)) for t, n in codes.items()])
     return _report(fig, table_numbers=key, transfer=sub[["model", "source", "target", "change"]])

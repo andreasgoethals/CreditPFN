@@ -127,7 +127,7 @@ def load_trajectories(slugs, *, report_columns: bool = False) -> pd.DataFrame:
             if not match:
                 continue
             score = "__" + MONITOR_SCORE[match["track"]]
-            usecols = (lambda c: not c.startswith(("score__", "metric__")) or c.endswith(score)
+            usecols = (lambda c, suffix=score: not c.startswith(("score__", "metric__")) or c.endswith(suffix)
                        ) if report_columns else None
             frame = pd.read_csv(path, usecols=usecols)
             frame = frame.assign(slug=match["slug"], arm=int(match["arm"]), partition=int(match["part"]),
@@ -499,7 +499,7 @@ def gain_correlations(gains: pd.DataFrame, properties: pd.DataFrame) -> pd.DataF
     """Spearman correlation of per-table gain with each property, per model (credit tables)."""
     if gains.empty or properties.empty:
         return pd.DataFrame()
-    merged = gains[gains.credit & complete(gains)].merge(properties, on="test_dataset_id")
+    merged = gains[gains.credit & complete(gains)].merge(properties, on="test_dataset_id", validate="many_to_one")
     merged["headroom"] = 1 - merged["original"]
     columns = [c for c in properties.columns if c != "test_dataset_id"] + ["headroom", "original"]
     rows = []
@@ -632,8 +632,8 @@ def seed_noise(track: str) -> pd.DataFrame:
         gains["seed"] = gains.arm.map(seeds)
         frames.append(gains)
     # All three seeds are required: with one seed absent the range would be taken over two.
-    wide = (pd.concat(frames).pivot_table(index=["model", "test_dataset_id", "credit"], columns="seed",
-                                          values="gain").reindex(columns=SEED_LIST).dropna())
+    wide = (pd.concat(frames).pivot(index=["model", "test_dataset_id", "credit"], columns="seed",
+                                    values="gain").reindex(columns=SEED_LIST).dropna())
     if wide.empty:
         return pd.DataFrame()
     wide.columns = [f"gain_seed{c}" for c in wide.columns]
@@ -1133,8 +1133,11 @@ def finetune_summary(results: pd.DataFrame) -> pd.DataFrame:
         sub = results[results.track == track]
         if sub.empty or metric not in sub:
             continue
-        wide = sub.pivot_table(index=["model", "start", "dataset_id", "fold"], columns="finetuned",
-                               values=metric).dropna().reset_index()
+        wide = sub.pivot(index=["model", "start", "dataset_id", "fold"], columns="finetuned",
+                         values=metric).replace([np.inf, -np.inf], np.nan)
+        if not {False, True} <= set(wide.columns):
+            continue
+        wide = wide.dropna().reset_index()
         wide = wide.rename(columns={False: "untuned", True: "finetuned"})
         wide = _all_folds(wide, ["model", "start", "dataset_id"])
         if wide.empty:
@@ -1202,7 +1205,7 @@ def arm_label(slug: str, settings: dict) -> str:
         return {"small_only": "Small tables only", "large_matched": "Large tables, count-matched"}.get(
             settings.get("corpus"), str(settings.get("corpus")))
     if slug == "episode_size":
-        if settings.get("episode_rows") is None:   # the reference size: 10,000 or 26,000 by model
+        if pd.isna(settings.get("episode_rows")):   # the reference size: 10,000 or 26,000 by model
             return "Reference size, large tables"
         return f"Episodes of {int(settings['episode_rows']):,} rows"
     return f"{slug} arm"
@@ -1223,7 +1226,7 @@ def arm_settings(slug: str, track: str) -> pd.DataFrame:
                         l2sp_lambda=float(arm.get("l2sp_lambda", ref["l2sp_lambda"])),
                         trainable=arm.get("trainable", ref["trainable"]),
                         corpus=arm.get("corpus", ref["corpus"]),
-                        episode_rows=arm.get("episode_rows"),
+                        episode_rows=arm.get("episode_rows", np.nan),
                         exposure=arm.get("exposure", ref["exposure"]),
                         seed=int(arm.get("seed", ref["seed"])),
                         successful_updates=int(arm.get("successful_updates", ref["successful_updates"])),
@@ -1256,8 +1259,8 @@ def arms_overview(slugs, track: str) -> pd.DataFrame:
     if not rows:
         return pd.DataFrame()
     out = pd.DataFrame(rows)
-    settings = pd.concat([arm_settings(s, track) for s in slugs], ignore_index=True)
-    return out.merge(settings.drop(columns="track"), on=["slug", "arm"], how="left")
+    settings = pd.concat([arm_settings(s, track) for s in out.slug.unique()], ignore_index=True)
+    return out.merge(settings.drop(columns="track"), on=["slug", "arm"], how="left", validate="many_to_one")
 
 
 def arm_table_gains(slugs, track: str) -> pd.DataFrame:
@@ -1420,7 +1423,7 @@ def episode_compute_comparison(frame: pd.DataFrame) -> pd.DataFrame:
     tables = _primary_tables("pd")
     for model, group in points.groupby("model"):
         model_key = next((key for key in design["models"] if _model_label(key) == model), None)
-        arms = settings[settings.models.str.split(",").apply(lambda members: model_key in members)]
+        arms = settings[settings.models.str.split(",").apply(lambda members, key=model_key: key in members)]
         end = group[group.successful_updates == budget]
         expected = {(arm, part) for arm in arms.arm for part in range(int(design["partitions"]))}
         if not expected or set(zip(end.arm, end.partition)) != expected or len(end) != len(expected):
@@ -1469,8 +1472,12 @@ def finetune_table(results: pd.DataFrame) -> pd.DataFrame:
             continue
         sub = sub.assign(condition=[("cpt" if s == "cpt" else "original") + ("_finetune" if f else "")
                                     for s, f in zip(sub.start, sub.finetuned.astype(bool))])
-        wide = sub.pivot_table(index=["model", "dataset_id", "fold"], columns="condition",
-                               values=metric).reset_index()
+        keys = ["model", "dataset_id", "fold"]
+        sizes = [c for c in ("context_rows", "available_context", "test_rows", "validation_rows") if c in sub]
+        if sizes and sub.groupby(keys)[sizes].nunique(dropna=False).gt(1).any().any():
+            raise ValueError("E5 conditions disagree on the split or context size")
+        wide = sub.pivot(index=keys, columns="condition", values=metric).reset_index()
+        wide = wide.replace([np.inf, -np.inf], np.nan)
         needed = ["original", "cpt", "original_finetune", "cpt_finetune"]
         if not set(needed) <= set(wide.columns):
             continue
@@ -1509,9 +1516,13 @@ def adaptation_by_size(results: pd.DataFrame) -> pd.DataFrame:
     table = finetune_table(results)
     if table.empty or "available_context" not in results:
         return table
-    rows = (results.assign(model=results.model.map(_model_label))
-            .groupby(["track", "model", "dataset_id"]).available_context.mean().rename("context_rows"))
-    table = table.merge(rows.reset_index(), on=["track", "model", "dataset_id"], how="left")
+    sizes = results[results.fold.isin(range(N_FOLDS))].copy()
+    sizes["model"] = sizes.model.map(_model_label)
+    rows = sizes.groupby(["track", "model", "dataset_id"]).available_context.mean().rename("context_rows")
+    table = table.merge(rows.reset_index(), on=["track", "model", "dataset_id"], how="left", validate="one_to_one")
+    if "context_rows" in sizes:
+        used = sizes.groupby(["track", "model", "dataset_id"]).context_rows.mean().rename("used_context")
+        table = table.merge(used.reset_index(), on=["track", "model", "dataset_id"], validate="one_to_one")
     table["cpt_after_finetune"] = table.cpt_finetune - table.original_finetune
     scores = table[list(ADAPTATION_OPTIONS)].to_numpy(dtype=float)
     table["best_option"] = [ADAPTATION_OPTIONS[i] for i in np.argmax(scores, axis=1)]
@@ -1603,7 +1614,10 @@ def leaderboard_errors(track: str, finetune: pd.DataFrame | None = None) -> pd.D
     if not rows:
         return pd.DataFrame(columns=["method", "base", "variant", "table", "fold", "error"])
     errors = pd.concat(rows, ignore_index=True)
-    return errors[errors.fold.isin(range(N_FOLDS))].drop_duplicates(["method", "table", "fold"], keep="last")
+    errors = errors[errors.fold.isin(range(N_FOLDS)) & np.isfinite(errors.error)]
+    if errors.duplicated(["method", "table", "fold"]).any():
+        raise ValueError("Duplicate leaderboard score for the same method, table and fold")
+    return errors
 
 
 def leaderboard(track: str, finetune: pd.DataFrame | None = None, *, seed: int = 0) -> dict:
@@ -1635,6 +1649,42 @@ def leaderboard(track: str, finetune: pd.DataFrame | None = None, *, seed: int =
     board = board.join(meta, on="method")
     board.insert(0, "track", track)
     return dict(board=board, coverage=coverage.assign(track=track), dropped=dropped)
+
+
+def matched_context_audit(finetune: pd.DataFrame, context: pd.DataFrame, *, tolerance: float = 1e-6) -> pd.DataFrame:
+    """Compare replicated E5/E6 scores before target fitting at the same context size.
+
+    Keep missing matches visible. A score difference is a reproducibility diagnostic,
+    not a second training seed or evidence about individual prediction agreement.
+    """
+    if finetune.empty or context.empty:
+        return pd.DataFrame()
+    keys = ["track", "model", "dataset_id", "fold", "start", "context_rows"]
+    keys += [k for k in ("partition", "trial", "available_context", "validation_rows", "test_rows")
+             if k in finetune and k in context]
+    rows = []
+    for track, (metric, _, _) in TRACK_METRIC.items():
+        a = finetune[(finetune.track == track) & ~finetune.finetuned & finetune.fold.isin(range(N_FOLDS))]
+        b = context[(context.track == track) & context.start.isin(["original", "cpt"])]
+        if a.empty or metric not in a:
+            continue
+        scores = b.reindex(columns=[*keys, metric])
+        pairs = a[[*keys, metric]].merge(scores, how="left", on=keys, validate="one_to_one",
+                                         suffixes=("_e5", "_e6"))
+        diff = (pairs[metric + "_e5"] - pairs[metric + "_e6"]).abs()
+        pairs["abs_diff"] = diff.where(np.isfinite(diff))
+        pairs["changed"] = pairs.abs_diff.gt(tolerance)
+        for (model, table), g in pairs.groupby(["model", "dataset_id"]):
+            full = len(g) == 2 * N_FOLDS and g.abs_diff.notna().all()
+            effects = {}
+            for exp in ("e5", "e6"):
+                wide = g.pivot(index="fold", columns="start", values=f"{metric}_{exp}")
+                effects[exp] = ((wide.cpt - wide.original).mean() if full else np.nan)
+            rows.append(dict(track=track, model=_model_label(model), dataset_id=table, metric=metric,
+                             max_context=g.context_rows.max(), expected=2 * N_FOLDS, matched=g.abs_diff.count(),
+                             changed=int(g.changed.sum()), max_abs_diff=g.abs_diff.max(),
+                             gain_e5=effects["e5"], gain_e6=effects["e6"]))
+    return pd.DataFrame(rows)
 
 
 def _context_comparisons(frame: pd.DataFrame, grid) -> pd.DataFrame:
@@ -1703,12 +1753,15 @@ def context_cohort_curve(table: pd.DataFrame) -> pd.DataFrame:
     if table.empty:
         return pd.DataFrame()
     grid = table[~table.full]
+    if grid.duplicated(["track", "model", "dataset_id", "context_rows"]).any():
+        raise ValueError("Duplicate E6 table and context size")
     extra = ({"noncredit_gain": ("noncredit_gain", "mean"),
               "credit_minus_noncredit": ("credit_minus_noncredit", "mean"),
               "noncredit_tables": ("noncredit_gain", "count")} if "noncredit_gain" in grid else {})
     curve = (grid.groupby(["track", "model", "context_rows"])
              .agg(original=("original", "mean"), cpt=("cpt", "mean"), gain=("gain", "mean"),
-                  median_gain=("gain", "median"), tables=("gain", "size"), **extra).reset_index())
+                  median_gain=("gain", "median"), q25=("gain", lambda x: x.quantile(.25)),
+                  q75=("gain", lambda x: x.quantile(.75)), tables=("gain", "size"), **extra).reset_index())
     total = grid.groupby(["track", "model"]).dataset_id.nunique().rename("all_tables").reset_index()
     curve = curve.merge(total, on=["track", "model"])
     curve["fixed_cohort"] = curve.tables == curve.all_tables
@@ -1823,11 +1876,13 @@ def transfer_long(frame: pd.DataFrame, track: str) -> pd.DataFrame:
     # would otherwise stand in for the end of training.
     budget = int(load_design()["experiments"]["E7"]["successful_updates"])
     last = changes.groupby("run").successful_updates.transform("max")
-    end = changes[(changes.successful_updates == last) & (last >= budget)]
+    end = changes[(changes.successful_updates == last) & (last == budget) & np.isfinite(changes.change)]
     sources = transfer_sources(track)
     end = end.assign(source=end.arm.map(lambda a: sources[int(a)]))
     end = in_scope(end, "source")
     end = end[(end.scope != "test") | _distinct_sources(end.source, end.table)]
+    if end.duplicated(["model", "source", "scope", "table"]).any():
+        raise ValueError("Duplicate E7 endpoint for the same model, source and target")
     return end[["model", "arm", "source", "scope", "table", "successful_updates", "change"]].rename(
         columns={"table": "target"}).reset_index(drop=True)
 
@@ -1840,7 +1895,7 @@ def transfer_matrix(frame: pd.DataFrame, track: str, model: str) -> pd.DataFrame
     sub = long[(long.model == model) & (long.scope == "test")]
     if sub.empty:
         return pd.DataFrame()
-    return sub.pivot_table(index="source", columns="target", values="change").sort_index()
+    return sub.pivot(index="source", columns="target", values="change").sort_index()
 
 
 def _property_space(properties: pd.DataFrame) -> pd.DataFrame:
@@ -1926,7 +1981,7 @@ def transfer_similarity(pairs: pd.DataFrame, properties: pd.DataFrame | None = N
 def evidence_note(label: str, frame) -> str:
     """One sentence for the notebook report: what was found, or that nothing exists yet."""
     if frame is None or (hasattr(frame, "empty") and frame.empty):
-        return f"No results yet for {label}; the figure is drawn once they exist."
+        return f"No results yet for {label} in this local checkout."
     return f"{label}: {len(frame)} rows of evidence."
 
 

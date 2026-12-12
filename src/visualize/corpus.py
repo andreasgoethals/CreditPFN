@@ -89,7 +89,8 @@ def plot_corpus_overview(data: pd.DataFrame, partitions: pd.DataFrame) -> list[P
     predictors on log axes, missing predictor cells, and the target summary; the label carries
     the held-out partition."""
     part = partitions.rename(columns={"dataset": "dataset_id", "fold": "partition"})
-    d = data.merge(part[["track", "dataset_id", "partition"]], on=["track", "dataset_id"], how="left")
+    d = data.merge(part[["track", "dataset_id", "partition"]], on=["track", "dataset_id"],
+                   how="left", validate="one_to_one")
     d["target"] = np.where(d.track.eq("pd"), d.get("minority_class_ratio"), d.get("target_mean"))
     blocks = [d[d.track.eq(t)].sort_values(["rows", "dataset_id"], ascending=[False, True]) for t in ("pd", "lgd")]
     blocks = [b for b in blocks if len(b)]
@@ -216,6 +217,29 @@ def planned_exposure(data: pd.DataFrame, row_cap=10000) -> pd.DataFrame:
     d["full_pass_share_ratio"] = d.full_pass_step_share / d.one_sample_step_share
     d["illustrative_row_cap"] = row_cap
     return d
+
+
+def partition_exposure(data: pd.DataFrame, partitions: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """One complete traversal of the E10 training pool for each held-out split and episode cap."""
+    from src.utils.design import load_design
+    design = load_design()
+    keys = ["track", "dataset_id"]
+    members = partitions.rename(columns={"dataset": "dataset_id"})
+    pool = members.merge(data[[*keys, "rows"]], on=keys, how="outer", validate="one_to_one")
+    if pool.empty or pool[["fold", "rows"]].isna().any().any() or (pool.rows <= 0).any():
+        return pd.DataFrame(), pd.DataFrame()
+    caps = sorted(set(design["reference"]["episode_rows"].values()))
+    parts = []
+    for holdout in range(1, int(design["partitions"]) + 1):
+        train = pool[pool.fold != holdout]
+        for cap in caps:
+            part = planned_exposure(train, row_cap=cap).rename(columns={"illustrative_row_cap": "episode_cap"})
+            parts.append(part.assign(held_out=holdout))
+    detail = pd.concat(parts, ignore_index=True).drop(columns="fold")
+    by = ["track", "held_out", "episode_cap"]
+    largest = detail.loc[detail.groupby(by).rows.idxmax()].rename(columns={"dataset_id": "largest_table"})
+    return largest[[*by, "largest_table", "one_sample_step_share", "full_pass_step_share",
+                    "full_pass_share_ratio"]].reset_index(drop=True), detail
 
 
 def plot_exposure(data: pd.DataFrame) -> list[Page]:
