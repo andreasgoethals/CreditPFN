@@ -65,7 +65,7 @@ def test_design_table_counts_match_the_design():
     assert set(table.experiment) == {f"E{i}" for i in range(1, 13)}
 
 
-def test_endpoint_gains_read_metric_csvs_and_require_all_five_folds(monkeypatch, tmp_path):
+def test_endpoint_gains_read_metric_csvs_and_require_all_five_folds(isolated_output, monkeypatch, tmp_path):
     from src.utils import paths
     from src.utils.experiment import file_digest
     monkeypatch.setattr(paths, "results_dir", lambda experiment=None: tmp_path / experiment)

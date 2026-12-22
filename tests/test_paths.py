@@ -78,14 +78,14 @@ def test_output_alias_routes_to_the_active_experiment_on_both_tiers(monkeypatch,
     monkeypatch.setenv("CREDITPFN_OUTPUT_ROOT", str(tmp_path / "personal/CreditPFN"))
     monkeypatch.setenv("CREDITPFN_STAGING_ROOT", str(tmp_path / "project/CreditPFN"))
     monkeypatch.setenv("CREDITPFN_EXPERIMENT", "experiment0")
-    personal = tmp_path / "personal/CreditPFN/output CreditPFN"
-    project = tmp_path / "project/CreditPFN/output CreditPFN"
+    personal = tmp_path / "personal/CreditPFN/output"
+    project = tmp_path / "project/CreditPFN/output"
     assert resolve_output_path("output CreditPFN") == personal
     assert resolve_output_path("output CreditPFN/logs") == personal / "experiment0/logs"
-    assert resolve_output_path("output CreditPFN/seed/manifests") == personal / "seed/manifests"
-    assert resolve_output_path("output CreditPFN/general/manifests") == personal / "general/manifests"
-    assert resolve_staging_path("output CreditPFN/results") == project / "experiment0/results"
-    assert resolve_staging_path("output CreditPFN/exposure/training") == project / "exposure/training"
+    assert resolve_output_path("output/seed/manifests") == personal / "seed/manifests"
+    assert resolve_output_path("output/general/manifests") == personal / "general/manifests"
+    assert resolve_staging_path("output/results") == project / "experiment0/results"
+    assert resolve_staging_path("output/exposure/training") == project / "exposure/training"
 
 
 def test_generated_run_names_route_to_their_experiment():
@@ -94,6 +94,21 @@ def test_generated_run_names_route_to_their_experiment():
     assert _paths_mod.group_for_run("cpt2_unknown_a0") == "general"
     with pytest.raises(ValueError):
         _paths_mod.experiment_group("experiment1")
+
+
+def test_reporting_kernels_cannot_start_campaign_work(monkeypatch, tmp_path):
+    from src.eval import campaign_tasks
+    from src.utils import campaign_launch
+
+    monkeypatch.setenv("CREDITPFN_REPORT_ONLY", "1")
+    receipt = tmp_path / "receipt.json"
+    with pytest.raises(RuntimeError, match="Report kernels"):
+        campaign_launch.submit_experiment0(tmp_path, receipt)
+    with pytest.raises(RuntimeError, match="Report kernels"):
+        campaign_launch.submit_experiment("E1")
+    with pytest.raises(RuntimeError, match="Report kernels"):
+        campaign_tasks.run("context", 0)
+    assert not receipt.exists()
 
 
 def test_get_roots_reflects_env(monkeypatch, tmp_path) -> None:
@@ -247,7 +262,7 @@ def test_resolve_staging_path_uses_staging_root_when_set(monkeypatch) -> None:
     staging = "/staging/leuven/stg_00001/CreditPFN"
     monkeypatch.setenv("CREDITPFN_STAGING_ROOT", staging)
     assert resolve_staging_path("checkpoints/trained") == Path(staging) / "checkpoints/trained"
-    assert resolve_staging_path("output CreditPFN/general/results") == Path(staging) / "output CreditPFN/general/results"
+    assert resolve_staging_path("output/general/results") == Path(staging) / "output/general/results"
 
 
 def test_resolve_staging_path_passes_absolute_through(monkeypatch) -> None:
@@ -427,9 +442,9 @@ def test_explicit_envvar_wins_over_autodetect(monkeypatch, tmp_path) -> None:
 
 
 def test_make_task_log_path_includes_task_and_timestamp(monkeypatch, tmp_path) -> None:
-    """``output CreditPFN/general/logs/<task>_<YYYYMMDD>_<HHMMSS>.log`` schema, flat inside that directory.
+    """``output/general/logs/<task>_<YYYYMMDD>_<HHMMSS>.log`` schema, flat inside that directory.
 
-    Under `output CreditPFN/general/`, like everything else the code generates."""
+    Under `output/general/`, like everything else the code generates."""
     from src.utils.logging_setup import make_task_log_path
     monkeypatch.setenv("CREDITPFN_OUTPUT_ROOT", str(tmp_path))
     monkeypatch.delenv("SLURM_ARRAY_JOB_ID", raising=False)
@@ -437,7 +452,7 @@ def test_make_task_log_path_includes_task_and_timestamp(monkeypatch, tmp_path) -
     monkeypatch.delenv("SLURM_ARRAY_TASK_ID", raising=False)
 
     p = make_task_log_path("train_pd")
-    assert p.parent == tmp_path / "output CreditPFN" / "general" / "logs"
+    assert p.parent == tmp_path / "output" / "general" / "logs"
     assert p.name.startswith("train_pd_")
     assert p.suffix == ".log"
     # YYYYMMDD_HHMMSS — 15 chars between "train_pd_" and ".log".

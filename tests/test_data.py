@@ -84,6 +84,17 @@ def test_surgical_fix_preserves_target(dataset_id: str) -> None:
     raw_path = raw_dir(meta["track"], f"{dataset_id}.csv")
     if not raw_path.exists():
         pytest.skip(f"raw CSV not present: {raw_path}")
+    if dataset_id == "0014.algorithmwatch":
+        # This target cast acts independently on each row. Exercise every row and
+        # column without expanding the entire wide file in a single allocation.
+        seen = 0
+        with pd.read_csv(raw_path, low_memory=False, chunksize=4096) as chunks:
+            for frame in chunks:
+                fixed = apply_dataset_specific_fixes(frame, dataset_id)
+                assert meta["target_column"] in fixed and len(fixed) == len(frame)
+                seen += len(fixed)
+        assert seen > 0
+        return
     df = pd.read_csv(raw_path, low_memory=False)
     out = apply_dataset_specific_fixes(df, dataset_id)
     assert meta["target_column"] in out.columns, (
@@ -537,8 +548,9 @@ def test_label_encode_classification_target() -> None:
 def test_exploration_corpus_summary_shape() -> None:
     """corpus_summary_table runs and returns expected schema."""
     from src.data.exploration import corpus_summary_table
+    from src.utils.result_store import ReportFiles
     pd_manifest = manifests_dir(experiment="general") / "manifest_pd.csv"
-    if not pd_manifest.exists():
+    if not ReportFiles("general", pd_manifest.parent).has(pd_manifest):
         pytest.skip("manifests not yet built")
     df = corpus_summary_table()
     expected_cols = {
@@ -558,8 +570,8 @@ def test_exploration_resolves_paths_from_cfg() -> None:
     from src.data.exploration import _resolve_paths
     cfg = NS(paths=NS(
         processed="data/processed",
-        manifest_pd="output CreditPFN/general/manifests/manifest_pd.csv",
-        manifest_lgd="output CreditPFN/general/manifests/manifest_lgd.csv",
+        manifest_pd="output/general/manifests/manifest_pd.csv",
+        manifest_lgd="output/general/manifests/manifest_lgd.csv",
     ))
     paths = _resolve_paths(cfg)
     assert paths["processed"].name == "processed"

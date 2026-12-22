@@ -191,6 +191,8 @@ def submit_experiment0(folder: Path, receipt: Path, only: dict | None = None) ->
     indices], "capacity": [...], "precision": [...], "evaluation": [...]}; a missing key submits
     nothing of that kind. The summary always runs and covers every receipt.
     """
+    from src.utils.paths import require_production_context
+    require_production_context()
     from src.utils.pilot_checks import (
         CAPACITY_TASKS,
         EVALUATION_TASKS,
@@ -382,6 +384,8 @@ def require_experiment0() -> dict:
 
 def submit_experiment(name: str, *, budget: int = QUEUE_BUDGET, queued=queued_jobs) -> dict:
     """Submit one experiment, within the queue budget; resumable by rerunning the same command."""
+    from src.utils.paths import require_production_context
+    require_production_context()
     release = require_experiment0()
     identity = release["identity"]
     from src.utils.design import experiment_folder, load_design

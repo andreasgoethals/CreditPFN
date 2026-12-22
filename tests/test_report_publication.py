@@ -34,11 +34,11 @@ def test_compact_tables_do_not_truncate_and_avoid_alignment_padding():
 
 def test_git_publishes_only_the_shared_reports():
     root = Path(__file__).resolve().parents[1]
-    public = ['output CreditPFN/All_Results.md',
-              'output CreditPFN/figures/CAPTIONS.md']
-    private = ['output CreditPFN/reference/manifests/private.csv',
-               'output CreditPFN/seed/results/predictions.csv',
-               'output CreditPFN/figures/rq1/figure.pdf']
+    public = ['output/All_Results.md',
+              'output/CAPTIONS.md']
+    private = ['output/reference/manifests/private.csv',
+               'output/seed/results/predictions.csv',
+               'output/figures/rq1/figure.pdf']
     check = subprocess.run(['git', 'check-ignore', '--no-index', *public, *private],
                            cwd=root, capture_output=True, text=True, check=False)
     assert check.returncode == 0

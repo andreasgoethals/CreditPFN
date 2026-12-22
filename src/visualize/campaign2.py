@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 
 from src.utils.design import experiment_by_slug, load_design
+from src.utils.result_store import ReportFiles
 
 TRACK_METRIC = {"pd": ("roc_auc", "AUC", 1), "lgd": ("r2", "R²", 1)}
 MONITOR_METRIC = {"pd": ("roc_auc", "AUC", 1), "lgd": ("rmse", "RMSE", -1)}
@@ -122,14 +123,15 @@ def load_trajectories(slugs, *, report_columns: bool = False) -> pd.DataFrame:
             root = _training_root(slug)
         except Exception:  # noqa: BLE001 - unknown or missing layout is missing evidence
             continue
-        for path in sorted(root.glob("*/*.trajectory.csv")) if root.is_dir() else []:
+        reader = ReportFiles(slug, root)
+        for path in sorted(reader.files("*/*.trajectory.csv")):
             match = _NAME.match(path.name)
             if not match:
                 continue
             score = "__" + MONITOR_SCORE[match["track"]]
             usecols = (lambda c, suffix=score: not c.startswith(("score__", "metric__")) or c.endswith(suffix)
                        ) if report_columns else None
-            frame = pd.read_csv(path, usecols=usecols)
+            frame = reader.csv(path, usecols=usecols)
             frame = frame.assign(slug=match["slug"], arm=int(match["arm"]), partition=int(match["part"]),
                                  track=match["track"], model=MODEL_LABELS.get(match["base"], match["base"]),
                                  run=path.name.removesuffix(".trajectory.csv"))
@@ -145,8 +147,9 @@ def training_updates(frame: pd.DataFrame) -> pd.DataFrame:
     rows = []
     for run in frame[["slug", "track", "model", "run"]].drop_duplicates().itertuples():
         path = _training_root(run.slug) / run.track / (run.run + ".csv")
-        if path.is_file():
-            epochs = pd.read_csv(path, usecols=columns)
+        reader = ReportFiles(run.slug, path.parent)
+        if reader.has(path):
+            epochs = reader.csv(path, usecols=columns)
             rows.append(dict(slug=run.slug, track=run.track, model=run.model,
                              updates=epochs.successful_updates.max(), amp_skips=epochs.amp_skipped_steps.sum(),
                              data_skips=epochs.data_skipped_steps.sum()))
@@ -181,16 +184,17 @@ def _read_results_frames(slug: str, track: str) -> pd.DataFrame:
     def published(path):
         match = re.search(r"_(\d{8}_\d{6})(?:__|\.csv$)", path.name)
         return (match.group(1) if match else "", path)
-    files = sorted(root.rglob("*.csv"), key=published) if root.is_dir() else []
+    reader = ReportFiles(slug, root)
+    files = sorted(reader.files("*.csv", recursive=True), key=published)
     frames = []
     for path in files:
         marker = path.with_suffix(".csv.evaluation.json")
-        if not marker.is_file():
+        if not reader.has(marker):
             continue  # incomplete publication
-        receipt = json.loads(marker.read_text(encoding="utf-8"))
+        receipt = json.loads(reader.read(marker))
         if "__metrics_sha256__" not in receipt:
             continue  # historical receipts predate verified publication
-        payload = path.read_bytes()
+        payload = reader.read(path)
         if receipt["__metrics_sha256__"] != hashlib.sha256(payload).hexdigest():
             raise ValueError(f"Benchmark metric checksum does not match {marker.name}")
         frame = pd.read_csv(io.BytesIO(payload))
@@ -517,16 +521,20 @@ def experiment0_summary() -> dict | None:
     from src.utils import pilot_gate
     from src.utils.pilot_checks import receipts
     root = receipts()
+    reader = ReportFiles("experiment0", root)
     active = root / "active.json"
     summary = root / "summary.json"
-    if active.is_file():
-        run = pilot_gate.read(active)["run"]
+    if reader.has(active):
+        run = json.loads(reader.read(active))["run"]
         dated = pilot_gate.directory(root, run) / "summary.json"
-        if dated.is_file():
-            return pilot_gate.read(dated)
-        record = pilot_gate.read(summary) if summary.is_file() else {}
+        if reader.has(dated):
+            record = json.loads(reader.read(dated))
+            if record.get("run") != run:
+                raise ValueError("Experiment 0 summary does not match the selected run")
+            return record
+        record = json.loads(reader.read(summary)) if reader.has(summary) else {}
         return record if record.get("run") == run else None
-    return pilot_gate.read(summary) if summary.is_file() else None
+    return json.loads(reader.read(summary)) if reader.has(summary) else None
 
 
 def experiment0_tables(summary: dict | None) -> dict[str, pd.DataFrame]:
@@ -1076,7 +1084,6 @@ def _devices(group: pd.DataFrame, column: str) -> str:
 def task_results(kind: str) -> pd.DataFrame:
     """All finished E5 (``finetune``), E12 (``episode_context``) or E6 (``context``) task CSVs."""
     from src.eval.campaign_tasks import SLUGS
-    from src.utils.experiment import file_digest
     from src.utils.paths import results_dir
     try:
         folder = results_dir(experiment=SLUGS[kind]) / kind
@@ -1084,11 +1091,12 @@ def task_results(kind: str) -> pd.DataFrame:
         return pd.DataFrame()
     frames = []
     code_versions = set()
-    for f in sorted(folder.glob(f"{kind}_*.csv.gz")):
+    reader = ReportFiles(SLUGS[kind], folder)
+    for f in sorted(reader.files(f"{kind}_*.csv.gz")):
         receipt = folder / "completed" / f.name.replace(".csv.gz", ".json")
-        if not receipt.is_file():  # still being published
+        if not reader.has(receipt):  # still being published
             continue
-        done = json.loads(receipt.read_text(encoding="utf-8"))
+        done = json.loads(reader.read(receipt))
         identity = done.get("identity", {})
         task = identity.get("task", {})
         predictions = f.with_name(f.name.replace(".csv.gz", ".predictions.npz"))
@@ -1096,13 +1104,13 @@ def task_results(kind: str) -> pd.DataFrame:
                 or task.get("fold") not in range(N_FOLDS) or task != done.get("task")
                 or done.get("predictions") != predictions.name
                 or not re.fullmatch(r"[0-9a-f]{64}", str(done.get("predictions_sha256")))
-                or done.get("metrics_sha256") != file_digest(f, fresh=True)):
+                or done.get("metrics_sha256") != reader.digest(f)):
             raise ValueError(f"Invalid {kind} result receipt or changed metrics: {f.name}")
         # A compact download may contain only metrics and receipts. Verify prediction files
         # when present; the notebook consumes the checksummed metric values.
-        if predictions.is_file() and done["predictions_sha256"] != file_digest(predictions, fresh=True):
+        if reader.has(predictions) and done["predictions_sha256"] != reader.digest(predictions):
             raise ValueError(f"Changed predictions for {f.name}")
-        shard = pd.read_csv(f)
+        shard = reader.csv(f)
         if (shard.empty or len(shard) != done.get("rows")
                 or any(key not in shard or not shard[key].eq(value).all() for key, value in task.items())):
             raise ValueError(f"Rows disagree with the task in {receipt.name}")

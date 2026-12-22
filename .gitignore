@@ -13,14 +13,11 @@
 *.bin
 *.safetensors
 
-# Canonical generated output, partitioned by experiment.
-/output CreditPFN/*
-!/output CreditPFN/All_Results.md
-!/output CreditPFN/figures/
-/output CreditPFN/figures/*
-!/output CreditPFN/figures/CAPTIONS.md
-# Historical output remains ignored; current writers use the name above.
-/output/
+# Raw results, sealed snapshots and legacy working copies are private.
+/output CreditPFN/
+/output/*
+!/output/All_Results.md
+!/output/CAPTIONS.md
 /results/
 /logs/
 /.sentinels/
@@ -105,3 +102,5 @@ Thumbs.db
 
 # Project documentation is kept locally only (17-11-2026); it stays in Git history.
 /docs/
+/AGENTS.md
+/CLAUDE.md

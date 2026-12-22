@@ -293,8 +293,8 @@ def test_new_pilot_evidence_is_isolated_on_both_tiers(isolated_output, monkeypat
     monkeypatch.setenv("CREDITPFN_EXPERIMENT", "experiment0")
     monkeypatch.setenv("CREDITPFN_PILOT_SET", run)
     assert paths.results_dir() == old.parent / "evidence" / run / "results"
-    assert paths.resolve_staging_path("output CreditPFN/results") == paths.results_dir()
-    assert paths.resolve_staging_path("output CreditPFN/experiment0/results") == paths.results_dir()
+    assert paths.resolve_staging_path("output/results") == paths.results_dir()
+    assert paths.resolve_staging_path("output/experiment0/results") == paths.results_dir()
     assert paths.resolve_staging_path(checkpoint) == old_ckpt.parents[1] / "evidence" / run / "pd/model.ckpt"
     assert run in paths.manifests_dir().parts and run in paths.training_dir().parts
     assert pilot_checks.receipts() == old_receipts

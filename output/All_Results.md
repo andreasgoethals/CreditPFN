@@ -21,8 +21,8 @@ row,track,scope,credit_tables,proprietary_tables,tables_in_scope
 1,lgd,public,8,5,3
 
 Figure: primary_endpoint
-Title: Transfer to credit, retention and the matched domain control
-Public evaluation covers all 17 PD tables and three of the eight LGD tables. Both tasks reuse their trained checkpoints. Mean gain over the original checkpoint after credit continued pretraining (CPT, E1, seed 42). Each table contributes its mean over five paired folds. Positive favours CPT, with Brier score and CRPS sign-reversed. Filled circles cover 17 PD and 3 LGD credit tables. Open circles cover 19 binary and 12 regression retention tables where units agree. Squares compare credit with matched non-credit CPT on credit targets (E1 − E4). Lines give pointwise 95% percentile intervals from 2,000 resamples of tables and their folds. Ticks show score changes in thousandths on an inverse hyperbolic sine scale with linear width 0.002. The public subset is descriptive and uses the original checkpoints.
+Title: Does credit training help on new portfolios or cost accuracy elsewhere?
+Public evaluation covers all 17 PD tables and three of the eight LGD tables. Both tasks reuse their trained checkpoints. Effect of credit continued pretraining (CPT) on 17 PD and 3 LGD held-out credit tables. Filled circles compare credit CPT (E1) with the original checkpoint. Squares compare it with CPT on a matched non-credit corpus (E4) on the same credit tables. Open circles compare credit CPT with the original checkpoint on 19 binary and 12 regression non-credit retention tables, shown for AUC, Brier score and R² only. Both corpora use one training seed (42). Each table contributes the mean of five paired folds with equal weight. Positive values favour credit CPT in every panel. Lines are pointwise 95% intervals from a bootstrap over tables and folds. Axes show thousandths of the score on an inverse hyperbolic sine scale, and their ranges differ. This public-table sensitivity is descriptive and uses the same trained checkpoints as the main analysis.
 primary endpoint
 CSV (first column: row index)
 row,track,metric,model,tables,expected_tables,tables_improved,mean,low,high
@@ -506,7 +506,7 @@ row,model,test_dataset_id,credit,gain_seed42,gain_seed43,gain_seed44,mean_gain,s
 
 Figure: lgd_reference_tables
 Title: LGD: Effect of CPT per held-out credit table (E1, E2)
-LGD. Public evaluation covers all 17 PD tables and three of the eight LGD tables. Both tasks reuse their trained checkpoints. Five-fold change of R² from continued pretraining with the reference recipe, per held-out credit table (rows) and base model (columns): CPT minus the original model on identical context and test rows, averaged over the five outer folds (seed 42, E1). Horizontal lines span the changes of seeds 42, 43 and 44 (E1, E2); a filled marker means all three seeds agree in sign and the smallest absolute change exceeds their range. The dashed line is the equal-table mean of seed 42. Only tables with all five paired folds are shown; horizontal scales differ between panels. Tables are ordered by their mean gain across models, largest first. A unit on the horizontal axis equals 0.001 in the score. The accompanying table gives full dataset names.
+LGD. Public evaluation covers all 17 PD tables and three of the eight LGD tables. Both tasks reuse their trained checkpoints. Change in R² after credit continued pretraining relative to the original checkpoint. Each marker averages the same five paired folds for one portfolio and model at seed 42. Lines span seeds 42, 43 and 44. Filled markers require agreement in sign and a smallest absolute change greater than the seed range. Dashed lines give equal-table means for seed 42. Rows descend by mean gain across models. Axes show thousandths of the score and differ in range. The table below identifies the portfolios.
 per table gain
 CSV (first column: row index)
 row,model,test_dataset_id,gain,original,folds
@@ -1994,7 +1994,7 @@ Table: LGD tables left out of the leaderboard (a method lacked a fold)
 CSV (first column: row index)
 row,table
 
-appendix/01_rq1_results: 4 figures -> output CreditPFN/figures/appendix
+appendix/01_rq1_results: 4 figures -> output/figures/appendix
   01  primary_endpoint
   02  lgd_reference_tables
   03  precision_transfer
@@ -2019,7 +2019,7 @@ row,track,scope,credit_tables,proprietary_tables,tables_in_scope
 
 Figure: context_curves
 Title: Credit and non-credit pretraining at the same context sizes
-Public evaluation covers all 17 PD tables and three of the eight LGD tables. Both tasks reuse their trained checkpoints. Change from the original checkpoint in AUC for PD and R² for LGD, in thousandths. Each point averages five paired folds per table, then weights the tables equally. Solid circles show credit continued pretraining (E1), open squares the matched non-credit control (E4). The band spans the 25th to 75th percentiles of credit CPT gains across tables. Each doubling adds labelled rows to nested contexts on the same test folds. Only sizes shared across tables enter. E4 also requires all five folds on every contributing table.
+Public evaluation covers all 17 PD tables and three of the eight LGD tables. Both tasks reuse their trained checkpoints. Gain over the original checkpoint in thousandths of AUC for PD and R² for LGD. Circles show credit continued pretraining (E1) and open squares show matched non-credit training (E4). Each point weights portfolios equally after averaging five paired folds. The shaded band spans the middle half of E1 portfolio gains. Each doubling extends the same labelled context on fixed test folds. The curve stops at the last shared size. E4 requires complete coverage of the same portfolios.
 fixed cohort curve
 CSV (first column: row index)
 row,track,model,context_rows,original,cpt,gain,median_gain,q25,q75,tables,noncredit_gain,credit_minus_noncredit,noncredit_tables,all_tables,fixed_cohort
@@ -3472,7 +3472,7 @@ row,track,model,dataset_id,metric,max_context,expected,matched,changed,max_abs_d
 62,pd,TabPFN v3,Home Credit,roc_auc,50000,10,10,10,0.00086868226,-0.01464666,-0.014358464
 64,pd,TabPFN v3,MicroFinance,roc_auc,50000,10,10,10,0.001074409,-0.011599157,-0.011891951
 
-appendix/02_rq2_context_curves: 1 figures -> output CreditPFN/figures/appendix
+appendix/02_rq2_context_curves: 1 figures -> output/figures/appendix
   01  context_curves
 ```
 
@@ -5072,7 +5072,7 @@ row,model,arm,source,scope,target,successful_updates,change
 
 Figure: lgd_transfer_matrix
 Title: LGD: Single-source transfer across credit portfolios
-LGD. Public evaluation covers all 17 PD tables and three of the eight LGD tables. Both tasks reuse their trained checkpoints. Change in monitored R² from update zero to 2,500 after pretraining on one source (rows, learning rate 1e-6). Columns identify targets. Each uses one fixed split with up to 10,000 rows and two preprocessing views. Blue indicates improvement and red deterioration. All models share a symmetric inverse hyperbolic sine scale in thousandths, with linear width 0.002 in score units. Grey cells exclude self-transfer and shared-lender pairs or lack a final score. Cell labels on small matrices give signed changes in thousandths. The key applies to both axes.
+LGD. Public evaluation covers all 17 PD tables and three of the eight LGD tables. Both tasks reuse their trained checkpoints. Change in R² on each target (columns) after 2,500 updates on a single source (rows) at learning rate 10^−6. Each target has one fixed monitoring split with up to 10,000 rows and two preprocessing views. Blue indicates a gain and red a loss relative to update zero. The shared inverse hyperbolic sine scale shows thousandths, with linear width 0.002 in score units. Grey marks self-transfer, shared-lender pairs or missing final scores. The portfolio key applies to both axes.
 table numbers
 CSV (first column: row index)
 row,number,table
@@ -6437,7 +6437,7 @@ row,model,source,target,change,distance
 22,TabPFN v2.6,LendingClub (LGD),SBA Loans Case (LGD),-0.0063205801,3.603788
 23,TabPFN v3,LendingClub (LGD),SBA Loans Case (LGD),-0.015621347,3.603788
 
-appendix/03_rq2_when_and_why: 1 figures -> output CreditPFN/figures/appendix
+appendix/03_rq2_when_and_why: 1 figures -> output/figures/appendix
   01  lgd_transfer_matrix
 ```
 
@@ -7348,7 +7348,7 @@ row,track,model,table_rank,rows,precision,role,status,gradient_cosine,gradient_a
 89,lgd,TabICLv2,4,762,FP32,reference,completed,unavailable,unavailable,unavailable,0.18308324,0.6335764,0.1,1.6
 90,lgd,TabICLv2,4,762,FP16,production,completed,unavailable,unavailable,unavailable,0.18309814,0.63388062,0.081,1.5
 
-experiment0/01_campaign2_checks: 1 figures -> output CreditPFN/figures/experiment0
+experiment0/01_campaign2_checks: 1 figures -> output/figures/experiment0
   01  precision_agreement
 ```
 
@@ -8013,7 +8013,7 @@ Table: Quality flags
 CSV (first column: row index)
 row
 
-general/02_processed_data: 2 figures -> output CreditPFN/figures/general
+general/02_processed_data: 2 figures -> output/figures/general
   01  corpus_overview
   02  lgd_distributions
 ```
@@ -9075,7 +9075,7 @@ row,track,dataset_id,group,log10_rows,missing_share,max_abs_spearman
 79,lgd,openml_44989,domain_control,3.7502769,0,0.64577372
 80,lgd,openml_42570,domain_control,2.8363241,0,0.24923525
 
-general/03_domain_comparison: 2 figures -> output CreditPFN/figures/general
+general/03_domain_comparison: 2 figures -> output/figures/general
   01  lgd_targets
   02  group_properties
 ```
@@ -9112,7 +9112,7 @@ TabPFN v3 changed PD AUC by -0.0041 on training portfolios, -0.0116 on held-out 
 
 Figure: reference_monitor
 Title: E1 reference: monitored change during continued pretraining
-Change of the monitored score from update 0 during continued pretraining with the reference recipe (E1, seed 42), for PD (AUC, top) and LGD (R², bottom) and each base model (columns). Lines are equal-table means over the held-out credit tables (solid; each table once across the four partitions), the run's own training tables (dashed; each table averaged over the partitions that train on it) and the non-credit retention panel (dotted; 19 binary or 12 regression tables, averaged over partitions). Shading spans the held-out credit means of seeds 42 (E1), 43 and 44 (E2) where all three were monitored. Every point uses one fixed context/query split of up to 10,000 rows per table and two preprocessing views; it is the training monitor, not the five-fold evaluation.
+Monitored change from update zero in AUC for PD and R² for LGD. Solid lines show portfolios excluded from training, dashed lines show training portfolios and dotted lines show 19 binary or 12 regression tasks outside credit. E1 uses seed 42. Each table receives equal weight after averaging its eligible partitions. Shading spans the three held-out means for seeds 42, 43 and 44 at shared updates. Every monitor uses one fixed split with up to 10,000 rows and two preprocessing views. Five-fold outcomes are evaluated separately.
 monitor curves
 CSV (first column: row index)
 row,track,slug,arm,model,scope,successful_updates,change,tables
@@ -9802,7 +9802,7 @@ row,slug,track,model,runs,min_updates,max_updates,amp_skips,data_skips
 28,seed,pd,TabPFN v2.6,8,2500,2500,15,0
 29,seed,pd,TabPFN v3,8,2500,2500,36,0
 
-rq1/01_training: 1 figures -> output CreditPFN/figures/rq1
+rq1/01_training: 1 figures -> output/figures/rq1
   01  reference_monitor
 ```
 
@@ -9817,8 +9817,8 @@ RQ1 · What transfers to an unseen credit portfolio?
 16 of 16 planned comparisons cover the full pool. 2 favour CPT and 3 favour the original after adjustment. The other comparisons remain unresolved.
 
 Figure: primary_endpoint
-Title: Transfer to credit, retention and the matched domain control
-Mean gain over the original checkpoint after credit continued pretraining (CPT, E1, seed 42). Each table contributes its mean over five paired folds. Positive favours CPT, with Brier score and CRPS sign-reversed. Filled circles cover 17 PD and 8 LGD credit tables. Open circles cover 19 binary and 12 regression retention tables where units agree. Squares compare credit with matched non-credit CPT on credit targets (E1 − E4). Lines give pointwise 95% percentile intervals from 2,000 resamples of tables and their folds. Ticks show score changes in thousandths on an inverse hyperbolic sine scale with linear width 0.002. Stars mark primary gains or losses with Holm-adjusted p < 0.05 across 16 tests.
+Title: Does credit training help on new portfolios or cost accuracy elsewhere?
+Effect of credit continued pretraining (CPT) on 17 PD and 8 LGD held-out credit tables. Filled circles compare credit CPT (E1) with the original checkpoint. Squares compare it with CPT on a matched non-credit corpus (E4) on the same credit tables. Open circles compare credit CPT with the original checkpoint on 19 binary and 12 regression non-credit retention tables, shown for AUC, Brier score and R² only. Both corpora use one training seed (42). Each table contributes the mean of five paired folds with equal weight. Positive values favour credit CPT in every panel. Lines are pointwise 95% intervals from a bootstrap over tables and folds. Axes show thousandths of the score on an inverse hyperbolic sine scale, and their ranges differ. Asterisks mark Holm-adjusted p < 0.05 across the 16 primary comparisons.
 primary endpoint
 CSV (first column: row index)
 row,track,metric,model,tables,expected_tables,tables_improved,mean,low,high,p_value,missing,p_holm,decision
@@ -9975,7 +9975,7 @@ TabPFN v2 shows a positive AUC change beyond the observed seed range on 16 of 17
 
 Figure: pd_reference_tables
 Title: PD: Effect of CPT per held-out credit table (E1, E2)
-PD. Five-fold change of AUC from continued pretraining with the reference recipe, per held-out credit table (rows) and base model (columns): CPT minus the original model on identical context and test rows, averaged over the five outer folds (seed 42, E1). Horizontal lines span the changes of seeds 42, 43 and 44 (E1, E2); a filled marker means all three seeds agree in sign and the smallest absolute change exceeds their range. The dashed line is the equal-table mean of seed 42. Only tables with all five paired folds are shown; horizontal scales differ between panels. Tables are ordered by their mean gain across models, largest first. A unit on the horizontal axis equals 0.001 in the score. The accompanying table gives full dataset names.
+PD. Change in AUC after credit continued pretraining relative to the original checkpoint. Each marker averages the same five paired folds for one portfolio and model at seed 42. Lines span seeds 42, 43 and 44. Filled markers require agreement in sign and a smallest absolute change greater than the seed range. Dashed lines give equal-table means for seed 42. Rows descend by mean gain across models. Axes show thousandths of the score and differ in range. The table below identifies the portfolios.
 per table gain
 CSV (first column: row index)
 row,model,test_dataset_id,gain,original,folds
@@ -10457,7 +10457,7 @@ row,model,test_dataset_id,credit,gain_seed42,gain_seed43,gain_seed44,mean_gain,s
 
 Figure: lgd_reference_tables
 Title: LGD: Effect of CPT per held-out credit table (E1, E2)
-LGD. Five-fold change of R² from continued pretraining with the reference recipe, per held-out credit table (rows) and base model (columns): CPT minus the original model on identical context and test rows, averaged over the five outer folds (seed 42, E1). Horizontal lines span the changes of seeds 42, 43 and 44 (E1, E2); a filled marker means all three seeds agree in sign and the smallest absolute change exceeds their range. The dashed line is the equal-table mean of seed 42. Only tables with all five paired folds are shown; horizontal scales differ between panels. Tables are ordered by their mean gain across models, largest first. A unit on the horizontal axis equals 0.001 in the score. The accompanying table gives full dataset names.
+LGD. Change in R² after credit continued pretraining relative to the original checkpoint. Each marker averages the same five paired folds for one portfolio and model at seed 42. Lines span seeds 42, 43 and 44. Filled markers require agreement in sign and a smallest absolute change greater than the seed range. Dashed lines give equal-table means for seed 42. Rows descend by mean gain across models. Axes show thousandths of the score and differ in range. The table below identifies the portfolios.
 per table gain
 CSV (first column: row index)
 row,model,test_dataset_id,gain,original,folds
@@ -12165,7 +12165,7 @@ Table: LGD tables left out of the leaderboard (a method lacked a fold)
 CSV (first column: row index)
 row,table
 
-rq1/02_results: 5 figures -> output CreditPFN/figures/rq1
+rq1/02_results: 5 figures -> output/figures/rq1
   01  primary_endpoint
   02  pd_reference_tables
   03  lgd_reference_tables
@@ -12185,7 +12185,7 @@ E6 context curves: 1145 rows of evidence.
 
 Figure: context_curves
 Title: Credit and non-credit pretraining at the same context sizes
-Change from the original checkpoint in AUC for PD and R² for LGD, in thousandths. Each point averages five paired folds per table, then weights the tables equally. Solid circles show credit continued pretraining (E1), open squares the matched non-credit control (E4). The band spans the 25th to 75th percentiles of credit CPT gains across tables. Each doubling adds labelled rows to nested contexts on the same test folds. Only sizes shared across tables enter. E4 also requires all five folds on every contributing table.
+Gain over the original checkpoint in thousandths of AUC for PD and R² for LGD. Circles show credit continued pretraining (E1) and open squares show matched non-credit training (E4). Each point weights portfolios equally after averaging five paired folds. The shaded band spans the middle half of E1 portfolio gains. Each doubling extends the same labelled context on fixed test folds. The curve stops at the last shared size. E4 requires complete coverage of the same portfolios.
 fixed cohort curve
 CSV (first column: row index)
 row,track,model,context_rows,original,cpt,gain,median_gain,q25,q75,tables,noncredit_gain,credit_minus_noncredit,noncredit_tables,all_tables,fixed_cohort
@@ -13890,7 +13890,7 @@ row,track,model,dataset_id,metric,max_context,expected,matched,changed,max_abs_d
 62,pd,TabPFN v3,Home Credit,roc_auc,50000,10,10,10,0.00086868226,-0.01464666,-0.014358464
 64,pd,TabPFN v3,MicroFinance,roc_auc,50000,10,10,10,0.001074409,-0.011599157,-0.011891951
 
-rq2/01_context_curves: 1 figures -> output CreditPFN/figures/rq2
+rq2/01_context_curves: 1 figures -> output/figures/rq2
   01  context_curves
 ```
 
@@ -14078,7 +14078,7 @@ Each directed pair uses the change from the same run’s update-zero score. Extr
 
 Figure: pd_transfer_matrix
 Title: PD: Single-source transfer across credit portfolios
-PD. Change in monitored AUC from update zero to 2,500 after pretraining on one source (rows, learning rate 1e-6). Columns identify targets. Each uses one fixed split with up to 10,000 rows and two preprocessing views. Blue indicates improvement and red deterioration. All models share a symmetric inverse hyperbolic sine scale in thousandths, with linear width 0.002 in score units. Grey cells exclude self-transfer and shared-lender pairs or lack a final score. Cell labels on small matrices give signed changes in thousandths. The key applies to both axes.
+PD. Change in AUC on each target (columns) after 2,500 updates on a single source (rows) at learning rate 10^−6. Each target has one fixed monitoring split with up to 10,000 rows and two preprocessing views. Blue indicates a gain and red a loss relative to update zero. The shared inverse hyperbolic sine scale shows thousandths, with linear width 0.002 in score units. Grey marks self-transfer, shared-lender pairs or missing final scores. The portfolio key applies to both axes.
 table numbers
 CSV (first column: row index)
 row,number,table
@@ -16662,7 +16662,7 @@ row,model,arm,source,scope,target,successful_updates,change
 
 Figure: lgd_transfer_matrix
 Title: LGD: Single-source transfer across credit portfolios
-LGD. Change in monitored R² from update zero to 2,500 after pretraining on one source (rows, learning rate 1e-6). Columns identify targets. Each uses one fixed split with up to 10,000 rows and two preprocessing views. Blue indicates improvement and red deterioration. All models share a symmetric inverse hyperbolic sine scale in thousandths, with linear width 0.002 in score units. Grey cells exclude self-transfer and shared-lender pairs or lack a final score. Cell labels on small matrices give signed changes in thousandths. The key applies to both axes.
+LGD. Change in R² on each target (columns) after 2,500 updates on a single source (rows) at learning rate 10^−6. Each target has one fixed monitoring split with up to 10,000 rows and two preprocessing views. Blue indicates a gain and red a loss relative to update zero. The shared inverse hyperbolic sine scale shows thousandths, with linear width 0.002 in score units. Grey marks self-transfer, shared-lender pairs or missing final scores. The portfolio key applies to both axes.
 table numbers
 CSV (first column: row index)
 row,number,table
@@ -18721,7 +18721,7 @@ row,model,source,target,change,distance
 222,TabPFN v2.6,SBA Loans Case (LGD),PropLGD1,-0.03309017,5.3840804
 223,TabPFN v3,SBA Loans Case (LGD),PropLGD1,-0.45543,5.3840804
 
-rq2/02_when_and_why: 2 figures -> output CreditPFN/figures/rq2
+rq2/02_when_and_why: 2 figures -> output/figures/rq2
   01  pd_transfer_matrix
   02  lgd_transfer_matrix
 ```

@@ -17,8 +17,8 @@ start_job_log() {
         *) echo "Invalid output group: $group" >&2; return 2 ;;
     esac
     local scope="$group"
-    mkdir -p "${CREDITPFN_OUTPUT_ROOT}/output CreditPFN/${scope}/logs"
-    LOG="${CREDITPFN_OUTPUT_ROOT}/output CreditPFN/${scope}/logs/${task}_${SLURM_JOB_ID:?}_r${SLURM_RESTART_COUNT:-0}.log"
+    mkdir -p "${CREDITPFN_OUTPUT_ROOT}/output/${scope}/logs"
+    LOG="${CREDITPFN_OUTPUT_ROOT}/output/${scope}/logs/${task}_${SLURM_JOB_ID:?}_r${SLURM_RESTART_COUNT:-0}.log"
     export CREDITPFN_ACTIVE_LOG="$LOG"
     exec >> "$LOG" 2>&1
     trap 'rc=$?; if [[ "$rc" == 0 && -n "${CREDITPFN_OWNED_CACHE:-}" ]]; then "${CREDITPFN_SYSTEM_PYTHON:-/usr/bin/python3}" -m src.utils.job_cache clean "$CREDITPFN_OWNED_CACHE" || echo "CACHE CLEANUP PENDING: preserve ownership record for inspection"; fi; echo "END exit_code=${rc} - $(date)"' EXIT

@@ -233,7 +233,7 @@ def test_summaries_only_is_not_destructive(isolated_output, notebook_folder) -> 
     assert first == second, "rebuilding from disk must be idempotent"
 
 
-def test_a_partial_run_does_not_narrow_the_shared_documents(isolated_output, notebook_folder, monkeypatch) -> None:
+def test_a_partial_run_does_not_narrow_the_shared_documents(isolated_output, notebook_folder) -> None:
     """`--only` must not shrink CAPTIONS.md / All_Results.md to the notebooks it ran.
 
     Both are single project-wide documents assembled from caption metadata and notebook
@@ -242,19 +242,16 @@ def test_a_partial_run_does_not_narrow_the_shared_documents(isolated_output, not
     from a file that is now tracked in git.
     """
     from src.visualize.figures import manifest_path
+    from src.visualize.paths import figure_prefix
 
     for name in ("a_first", "b_second"):
         folder = manifest_path(name)
         folder.parent.mkdir(parents=True, exist_ok=True)
         folder.write_text(
-            json.dumps([{"index": 1, "stem": "01_x", "name": "x",
+            json.dumps([{"index": 1, "stem": figure_prefix(name) + "01_x", "name": "x",
                          "caption": f"Caption of {name}."}]), encoding="utf-8")
         save_summary(notebook_folder / f"{name}.ipynb", f"SUMMARY OF {name}")
 
-    # Keep the temporary path monkeypatch in this process; each notebook still executes in
-    # its own real Jupyter kernel. Production uses a process pool.
-    from concurrent.futures import ThreadPoolExecutor
-    monkeypatch.setattr(rn, "ProcessPoolExecutor", ThreadPoolExecutor)
     # Run only ONE of the two; both must still appear in both documents.
     ran = rn.run_all(("a_first",), max_workers=1)
     assert ran[0].ok, ran[0].error
@@ -305,7 +302,7 @@ def test_full_run_invalidates_old_outputs_before_starting_workers(isolated_outpu
         assert rn._notebook_summary("nb") == ""
         raise RuntimeError("cancelled before workers")
 
-    monkeypatch.setattr(rn, "ProcessPoolExecutor", stop_before_workers)
+    monkeypatch.setattr(rn, "ThreadPoolExecutor", stop_before_workers)
     with pytest.raises(RuntimeError, match="cancelled before workers"):
         rn.run_all()
 
@@ -326,9 +323,64 @@ def test_previous_runtime_ignores_missing_or_invalid_timestamps():
     assert rn._previous_seconds(notebook) == 12
 
 
+def test_auto_workers_respect_memory_affinity_threads_and_selection(monkeypatch):
+    from types import SimpleNamespace
+
+    import psutil
+
+    monkeypatch.setattr(rn.os, "process_cpu_count", lambda: 16, raising=False)
+    monkeypatch.setattr(psutil, "Process", lambda: SimpleNamespace(cpu_affinity=lambda: range(8)))
+    memory = SimpleNamespace(available=16 * 1024**3)
+    monkeypatch.setattr(psutil, "virtual_memory", lambda: memory)
+    assert rn._worker_count(17, None, 1) == 6
+    assert rn._worker_count(17, None, 2) == 4
+    assert rn._worker_count(17, 3, 1) == 3
+    assert rn._worker_count(2, 8, 1) == 2
+    memory.available = 512 * 1024**2
+    assert rn._worker_count(17, None, 1) == 1
+
+
+def test_auto_workers_overlap_and_share_a_pinned_snapshot(isolated_output, notebook_folder, monkeypatch):
+    """Exercise scheduling, failure isolation and output order without opening a kernel."""
+    from threading import Barrier
+
+    from src.utils import result_store
+
+    for name in ("rq1/a", "rq2/b", "appendix/c"):
+        make_notebook(notebook_folder / f"{name}.ipynb", ["print(1)"])
+    snapshot = "b" * 64
+    wait_for_peer = Barrier(2, timeout=10)
+    started = []
+
+    def fake_run(name, timeout, **kwargs):
+        started.append((name, kwargs["_snapshot"]))
+        if name != "rq1/a":
+            wait_for_peer.wait()
+        if name == "rq2/b":
+            raise RuntimeError("expected failure")
+        return rn.NotebookResult(name, True, 0, 0)
+
+    monkeypatch.setattr(result_store, "selected_snapshot", lambda: snapshot)
+    monkeypatch.setattr(rn, "_worker_count", lambda count, limit, threads: 2)
+    monkeypatch.setattr(rn, "run_one", fake_run)
+    results = rn.run_all()
+    assert sorted(started) == [(name, snapshot) for name in ("appendix/c", "rq1/a", "rq2/b")]
+    assert [r.name for r in results] == ["rq1/a", "rq2/b", "appendix/c"]
+    assert [r.ok for r in results] == [True, False, True]
+    assert "expected failure" in results[1].error
+
+
+def test_missing_pinned_snapshot_fails_before_clearing(isolated_output, notebook_folder, monkeypatch):
+    save_summary(notebook_folder / "nb.ipynb", "PREVIOUS")
+    monkeypatch.setenv("CREDITPFN_REPORT_SHA256", "a" * 64)
+    with pytest.raises(FileNotFoundError):
+        rn.run_all()
+    assert rn._notebook_summary("nb") == "PREVIOUS"
+
+
 @pytest.mark.slow
 def test_two_real_workers_overlap_and_report_progress(isolated_output, notebook_folder, capsys):
-    """Use actual spawned workers/kernels, not a thread-pool replacement."""
+    """The supervisors must launch distinct kernel processes with limited BLAS threads."""
     import sys
     for name in ("a", "b"):
         make_notebook(notebook_folder / f"{name}.ipynb", [
@@ -363,8 +415,31 @@ def test_failed_notebook_does_not_stop_other_workers(isolated_output, notebook_f
     assert "[finished 2/2]" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("full", [True, False])
+def test_changed_pdf_aborts_before_any_output_is_cleared(isolated_output, notebook_folder, full):
+    import matplotlib.pyplot as plt
+
+    from src.visualize import figures
+
+    saved = []
+    for name in ("a", "b", "c"):
+        notebook = notebook_folder / f"{name}.ipynb"
+        save_summary(notebook, "last successful run")
+        saver = figures.FigureSaver(name)
+        fig = plt.figure()
+        try:
+            saver(fig, "first", caption="Prior figure.")
+        finally:
+            plt.close(fig)
+        saved.extend([notebook, figures.manifest_path(name), saver.last_path])
+    figures.owned_pdfs("b")[0].write_bytes(b"edited outside the notebook")
+    before = {p: p.read_bytes() for p in saved}
+    with pytest.raises(ValueError, match="Preserving changed"):
+        rn.run_all(None if full else ("a", "b"), max_workers=1)
+    assert {p: p.read_bytes() for p in saved} == before
+
+
 def test_expensive_notebooks_start_first_but_reports_stay_sorted(isolated_output, notebook_folder, monkeypatch):
-    from concurrent.futures import ThreadPoolExecutor
     calls = []
     for name, seconds in (("a_short", 5), ("b_long", 30)):
         path = notebook_folder / f"{name}.ipynb"
@@ -380,7 +455,6 @@ def test_expensive_notebooks_start_first_but_reports_stay_sorted(isolated_output
         calls.append(name)
         return rn.NotebookResult(name, True, 0, 0)
 
-    monkeypatch.setattr(rn, "ProcessPoolExecutor", ThreadPoolExecutor)
     monkeypatch.setattr(rn, "run_one", fake_run)
     results = rn.run_all(max_workers=1)
     assert calls == ["b_long", "a_short"]

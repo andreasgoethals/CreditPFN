@@ -5,7 +5,7 @@ use checkpoint provenance for their held-out datasets; untuned and classical
 controls use that same phase. Row-level evaluation settings come from config/eval.yaml,
 phase overrides and explicit CLI overrides, in increasing precedence order.
 
-Each task writes its own output CreditPFN/<experiment>/results files on project storage. Completed cells
+Each task writes its own output/<experiment>/results files on project storage. Completed cells
 are reused only when their evaluation identity matches. --rerun forces fresh scoring.
 --tasks and --task-index control cost-based packing; a task may contain several
 model/dataset pairs. --method and --test-dataset restrict the roster.
@@ -393,7 +393,8 @@ def run(
 ) -> int:
     eval_cfg, train_cfg = load_eval_configs(eval_overrides or [], train_overrides or [],
                                      config_path=config, split_index=split_index)
-    from src.utils.paths import activate_experiment
+    from src.utils.paths import activate_experiment, require_production_context
+    require_production_context()
     activate_experiment(train_cfg)
     track = str(train_cfg.track)
 

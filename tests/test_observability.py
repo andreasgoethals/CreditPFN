@@ -20,10 +20,10 @@ def test_experiment_outputs_use_both_tiers_without_cross_experiment_leaks(tmp_pa
     monkeypatch.setenv("CREDITPFN_STAGING_ROOT", str(tmp_path / "project/CreditPFN"))
     for group in ("experiment0", "reference", "seed", "transfer"):
         activate_experiment(OmegaConf.create({"experiment": {"output_group": group}}))
-        assert logs_dir() == tmp_path / "data/output CreditPFN" / group / "logs"
-        assert manifests_dir() == tmp_path / "data/output CreditPFN" / group / "manifests"
-        assert training_dir("pd") == tmp_path / "project/CreditPFN/output CreditPFN" / group / "training/pd"
-        assert results_dir("PD") == tmp_path / "project/CreditPFN/output CreditPFN" / group / "results/PD"
+        assert logs_dir() == tmp_path / "data/output" / group / "logs"
+        assert manifests_dir() == tmp_path / "data/output" / group / "manifests"
+        assert training_dir("pd") == tmp_path / "project/CreditPFN/output" / group / "training/pd"
+        assert results_dir("PD") == tmp_path / "project/CreditPFN/output" / group / "results/PD"
 
 
 def test_training_entry_selects_experiment_before_opening_its_first_log(tmp_path, monkeypatch):
@@ -42,7 +42,7 @@ def test_training_entry_selects_experiment_before_opening_its_first_log(tmp_path
                                 experiment=dict(output_group="reference")))
     with pytest.raises(StopBeforeTraining):
         train_pipeline.run(cfg=cfg)
-    assert observed == [tmp_path / "output CreditPFN/reference/logs"]
+    assert observed == [tmp_path / "output/reference/logs"]
 
 
 def test_recovery_children_keep_the_shell_log_path(tmp_path, monkeypatch):
@@ -52,7 +52,7 @@ def test_recovery_children_keep_the_shell_log_path(tmp_path, monkeypatch):
 
     monkeypatch.setenv("CREDITPFN_OUTPUT_ROOT", str(tmp_path))
     monkeypatch.setenv("CREDITPFN_STAGING_ROOT", str(tmp_path))
-    log = tmp_path / "output CreditPFN/experiment0/logs/recovery_123_r0.log"
+    log = tmp_path / "output/experiment0/logs/recovery_123_r0.log"
     log.parent.mkdir(parents=True)
     log.write_text("START task=recovery\n")
     monkeypatch.setenv("CREDITPFN_ACTIVE_LOG", str(log))

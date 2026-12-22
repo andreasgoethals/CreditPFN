@@ -27,6 +27,7 @@ from src.visualize.campaign2 import (
     SEED_LIST,
     SLOPE_QUANTITIES,
 )
+from src.visualize.primary import primary_forest as primary_forest
 
 TRACKS = ("pd", "lgd")
 TRACK_NAME = {"pd": "PD", "lgd": "LGD"}
@@ -181,7 +182,8 @@ def arm_styles(settings: pd.DataFrame, *, color_by: str = "label", linestyle_by:
     else:
         arms["linestyle"] = "-"
     arms.loc[is_ref, "linestyle"] = "-"
-    arms["label"] = [("Reference (E1)" if ref else label) for ref, label in zip(is_ref, arms.label)]
+    # E12 has a reference episode size on a restricted corpus, distinct from E1.
+    arms.loc[arms.slug.eq("reference"), "label"] = "Reference (E1)"
     return arms
 
 
@@ -293,81 +295,6 @@ def table_gains(gains: pd.DataFrame, seeds: pd.DataFrame | None = None, *, track
 
 
 OUTCOME_LABELS = {"roc_auc": "AUC", "brier_score": "Brier score", "r2": "R²", "crps": "CRPS"}
-
-
-def primary_forest(primary: pd.DataFrame, retention: pd.DataFrame | None = None,
-                   contrast: pd.DataFrame | None = None, *, title: str):
-    """Panels: the pre-specified outcomes (PD AUC and Brier, LGD R² and CRPS). Per model, three
-    estimates with 95% hierarchical-bootstrap intervals, positive = better in every panel: E1 over
-    the original model on the held-out credit tables (filled circle; an asterisk marks a
-    Holm-adjusted p < α: the primary test), the same on the non-credit retention tables (hollow
-    circle: forgetting) and, when E4 exists, credit CPT over CPT on the matched non-credit twins on
-    the held-out credit tables (square: the credit-specific part)."""
-    if _empty(primary):
-        return None
-    panels = [(t, m) for t in TRACKS for m in dict.fromkeys(primary[primary.track == t].metric)]
-    models = _models(primary)
-    fig, axes = plt.subplots(1, len(panels), squeeze=False, sharey=True,
-                             figsize=style.figsize(style.WIDTH_FULL, 0.55 if _empty(contrast) else 0.72))
-    hollow = squares = False
-    for ax, (track, metric) in zip(axes[0], panels):
-        rows = [(primary[(primary.track == track) & (primary.metric == metric)], "credit")]
-        if not _empty(retention):
-            rows.append((retention[(retention.track == track) & (retention.metric == metric)
-                                   & ~retention.credit.astype(bool)], "retention"))
-        if not _empty(contrast):
-            rows.append((contrast[(contrast.track == track) & (contrast.metric == metric)], "contrast"))
-        offsets = dict(zip([kind for _, kind in rows], np.linspace(-0.24, 0.24, len(rows)) if len(rows) > 1 else [0.0]))
-        for frame, kind in rows:
-            for i, model in enumerate(models):
-                hit = frame[frame.model == model]
-                if hit.empty:
-                    continue
-                row = hit.iloc[0]
-                y = i + offsets[kind]
-                color = style.model_color(model)
-                ax.plot([row.low, row.high], [y, y], color=color, linewidth=style.INTERVAL_LINE)
-                ax.scatter([row["mean"]], [y], s=style.POINT_SIZE, zorder=3, linewidths=0.8, edgecolors=color,
-                           marker=style.CONTRAST_MARKER if kind == "contrast" else "o",
-                           facecolors=style.HOLLOW_FACE if kind == "retention" else color)
-                hollow = hollow or kind == "retention"
-                squares = squares or kind == "contrast"
-                credit = kind == "credit"
-                if credit and str(row.get("decision", "")) in ("better", "worse"):
-                    positive = row["mean"] > 0
-                    ax.annotate("*", (row.high if positive else row.low, y),
-                                xytext=(2 if positive else -2, -2), textcoords="offset points",
-                                ha="left" if positive else "right", va="center",
-                                fontsize=style.ANNOTATION_SIZE + 2, color=style.COLORS["mean"])
-        _zero(ax, "x")
-        ax.set_yticks(range(len(models)), models)
-        ax.set_ylim(len(models) - 0.5, -0.5)
-        ax.set_xscale("asinh", linear_width=style.EFFECT_LINEAR_WIDTH)
-        ax.margins(x=.12)
-        ax.set_title(f"{TRACK_NAME[track]}: {OUTCOME_LABELS.get(metric, METRIC_LABELS.get(metric, metric))}")
-        low, high = ax.get_xlim()
-        ticks = [v for v in style.EFFECT_TICKS if low <= v <= high]
-        if len(ticks) > 4:
-            ticks = [v for v in ticks if abs(v) != style.EFFECT_LINEAR_WIDTH]
-        ax.set_xticks(ticks, [f"{v*1000:g}" for v in ticks])
-        ax.xaxis.set_minor_locator(NullLocator())
-        ax.grid(axis="x", alpha=0.25)
-        ax.set_xlabel("Gain × 10³")
-    ref = style.COLORS["mean"]
-    label = "Held-out credit tables"
-    if "decision" in primary and primary.decision.isin(["better", "worse"]).any():
-        label += " (* Holm-adjusted p < 0.05)"
-    _proxy_point(axes[0, 0], label, color=ref, s=style.POINT_SIZE)
-    if hollow:
-        _proxy_point(axes[0, 0], "Non-credit retention tables", facecolors=style.HOLLOW_FACE, edgecolors=ref,
-                     s=style.POINT_SIZE)
-    if squares:
-        _proxy_point(axes[0, 0], "Credit CPT minus non-credit CPT (E1 − E4), held-out credit",
-                     marker=style.CONTRAST_MARKER, color=ref, s=style.POINT_SIZE)
-    _proxy_line(axes[0, 0], "95% bootstrap interval · asinh scale", color=ref, linewidth=style.INTERVAL_LINE)
-    axes[0, 0].legend()
-    fig.suptitle(title)
-    return _report(fig, primary_endpoint=primary, retention=retention, domain_contrast=contrast)
 
 
 ADAPTATION_ROWS = (("cpt_change", "CPT − original"), ("finetune_change", "FT − original"),
@@ -586,7 +513,7 @@ def precision_agreement(agreement: pd.DataFrame, *, title: str, threshold: float
 
 # ------------------------------------------------------------------- RQ2 figures
 def tradeoff(overview: pd.DataFrame, *, track: str, title: str):
-    """Columns: model. Equal-table mean five-fold gain on the non-credit retention panel against
+    """One panel per model. Equal-table mean five-fold gain on the non-credit retention panel against
     the gain on held-out credit tables, per arm of E1, E8 and E9. Colour: trainable scope; marker:
     L2-SP strength (squares: adapter or frozen scopes); size grows with the learning rate; lines
     join the learning rates of one scope and strength."""

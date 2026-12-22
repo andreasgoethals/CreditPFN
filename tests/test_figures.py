@@ -1,6 +1,6 @@
 """`src/visualize/figures.py` — the saver.
 
-Every test redirects `output CreditPFN/` into `tmp_path` via `isolated_output`, so the suite never
+Every test redirects `output/` into `tmp_path` via `isolated_output`, so the suite never
 writes a real figure into the repository.
 """
 
@@ -93,6 +93,24 @@ def test_the_manifest_records_the_caption(isolated_output, fig) -> None:
     assert figures.read_manifest("nb") == entries
 
 
+def test_changed_and_unregistered_pdfs_survive_reruns(isolated_output, fig):
+    save = figures.FigureSaver("nb")
+    save(fig, "first", caption="First")
+    first = save.last_path
+    save(fig, "second", caption="Second")
+    save.last_path.write_bytes(b"edited")
+    with pytest.raises(ValueError, match="Preserving changed"):
+        figures.clear("nb")
+    assert first.is_file() and save.last_path.read_bytes() == b"edited"
+    other = figures.FigureSaver("other")
+    unowned = other.folder / "general__other__01_extra.pdf"
+    unowned.write_bytes(b"external")
+    assert figures.clear("other") == 0
+    with pytest.raises(FileExistsError):
+        other(fig, "extra", caption="Do not overwrite")
+    assert unowned.read_bytes() == b"external"
+
+
 def test_the_manifest_survives_a_notebook_that_dies_halfway(isolated_output, fig) -> None:
     """Rewritten after every figure, so a crashed run still describes what it did produce."""
     save = figures.FigureSaver("nb")
@@ -109,7 +127,7 @@ def test_a_truncated_manifest_reads_as_missing_not_as_a_crash(isolated_output) -
 
 def test_a_figure_name_cannot_escape_the_folder(isolated_output, fig) -> None:
     """A `..` or a separator in a figure name must not put a generated file outside
-    `output CreditPFN/general/` — the one rule the whole layout rests on.
+    `output/general/` — the one rule the whole layout rests on.
 
     Slugification neutralises it before it can become a path, so the file lands inside the
     folder rather than raising. `_guard` behind it is defence in depth: it asserts the

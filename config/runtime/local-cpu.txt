@@ -134,7 +134,7 @@ threadpoolctl===3.6.0
 tiktoken===0.13.0
 tinycss2===1.4.0
 tokenizers===0.22.2
-torch===2.12.0
+torch==2.12.0+cpu
 tornado===6.5.5
 traitlets===5.15.0
 transformers===4.57.6
@@ -147,7 +147,7 @@ webencodings===0.5.1
 websocket-client===1.9.0
 widgetsnbextension===4.0.15
 xgboost===3.2.0
-ruff
+ruff===0.17.3
 # Python packages the container receives from its Conda base (conda-explicit.txt).
 pyyaml===6.0.3
 packaging===25.0
@@ -175,3 +175,13 @@ python-dotenv===1.1.0
 setuptools===80.9.0
 # Windows-only runtime dependency of click/pytest/tqdm (absent on Linux).
 colorama===0.4.6
+# Support packages needed for a clean Windows CPU install with --no-deps.
+category-encoders===2.13.0
+cffi===2.1.1
+delu===0.0.26
+distro===1.9.0
+nvidia-ml-py===13.620.70
+pycparser===3.12
+pywinpty===3.1.2
+qhoptim===1.1.0
+win32-setctime===1.2.1

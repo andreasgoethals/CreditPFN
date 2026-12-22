@@ -1,4 +1,4 @@
-"""Publication paths: output CreditPFN/figures/<group>/, one folder per notebook group."""
+"""Publication paths: output/figures/<group>/, one folder per notebook group."""
 from pathlib import Path
 
 from src.utils.paths import outputs_dir
@@ -24,7 +24,7 @@ def figures_dir() -> Path:
 
 
 def captions_path() -> Path:
-    return figures_dir() / "CAPTIONS.md"
+    return outputs_dir() / "CAPTIONS.md"
 
 
 def all_results_path() -> Path:

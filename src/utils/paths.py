@@ -1,11 +1,11 @@
 """Every path in the project. Two VSC tiers, one resolver, relative to the repository root.
 
 THE ONLY MODULE THAT BUILDS A PATH — everything else asks this one. A path assembled at a call
-site with `"output CreditPFN/" + name` is correct on a laptop and wrong on the cluster, and the failure
+site with `"output/" + name` is correct on a laptop and wrong on the cluster, and the failure
 shows up as a full quota or an empty results directory hours into a job.
 
         project storage  /gpfs1/project/prj_00013/<Project>/  big files (Mindwell-native GPFS since 04-11-2026)
-    personal data    $VSC_DATA/<Project>/                   repo + output CreditPFN/, backed up, 75 GiB
+    personal data    $VSC_DATA/<Project>/                   repo + output/, backed up, 75 GiB
     scratch          $VSC_SCRATCH/                          purged after 30 days of no ACCESS
 
 DATA has site-documented snapshots. Project storage quotas and backup policy are
@@ -29,7 +29,7 @@ from pathlib import Path
 
 #: Per-project folder names; overrides always name the enclosing project root.
 PROJECT_NAME = "CreditPFN"
-OUTPUT_DIR_NAME = "output CreditPFN"
+OUTPUT_DIR_NAME = "output"
 #: Second-campaign output groups, one per experiment slug in config/design.yaml
 #: (tests/test_design.py keeps the two lists identical).
 CAMPAIGN2_GROUPS = ("reference", "seed", "domain_control", "target_finetune", "update_size_anchoring", "scope",
@@ -55,6 +55,12 @@ def group_for_run(run: str) -> str:
     if match and match.group(1) in CAMPAIGN2_GROUPS:
         return match.group(1)
     return "general"
+
+
+def require_production_context() -> None:
+    """Prevent reporting kernels and their children from starting study work."""
+    if os.environ.get("CREDITPFN_REPORT_ONLY") == "1":
+        raise RuntimeError("Report kernels cannot run production or submit jobs")
 
 
 def activate_experiment(cfg) -> str:
@@ -129,14 +135,14 @@ def scratch_root() -> Path:
 
 
 # ---------------------------------------------------------------------------
-# output CreditPFN/ — the single root for everything the code generates.
+# output/ — the single root for everything the code generates.
 # ---------------------------------------------------------------------------
 
 
 def outputs_dir() -> Path:
     """Root for live logs, metadata and figures; large outputs use project-tier helpers."""
     # PROJECT LAYER: routed through `resolve_output_path` so $CREDITPFN_OUTPUT_ROOT wins.
-    # Without this, `logs_dir()` and `resolve_output_path("output CreditPFN/logs")` could disagree.
+    # Without this, `logs_dir()` and `resolve_output_path("output/logs")` could disagree.
     return resolve_output_path(OUTPUT_DIR_NAME)
 
 
@@ -484,13 +490,15 @@ def resolve_output_path(p: str | os.PathLike) -> Path:
 
 
 def _output_alias(p: str | os.PathLike) -> Path:
-    """Relative `output CreditPFN/<sub>` config paths land in the active experiment's folder."""
+    """Relative `output/<sub>` config paths land in the active experiment's folder."""
     path = Path(p)
     if path.parts[:3] == ("checkpoints", "trained", "experiment0") and path.parts[3:4] != ("evidence",):
         return Path("checkpoints/trained") / _experiment_scope("experiment0") / Path(*path.parts[3:])
-    if not path.is_absolute() and path.parts and path.parts[0] == OUTPUT_DIR_NAME:
+    # Accept legacy config strings without consulting a second result tree.
+    if not path.is_absolute() and path.parts and path.parts[0] in ("output", "output CreditPFN"):
         tail = path.parts[1:]
-        if tail and tail[0] not in (*EXPERIMENTS, "figures"):
+        if tail and tail[0] not in (*EXPERIMENTS, "figures", "studies", "report.json",
+                                    "All_Results.md", "CAPTIONS.md"):
             tail = (*_experiment_scope().parts, *tail)
         elif tail[:1] == ("experiment0",) and tail[1:2] in (("results",), ("training",), ("logs",), ("manifests",)):
             tail = (*_experiment_scope("experiment0").parts, *tail[1:])

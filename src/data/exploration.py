@@ -74,6 +74,7 @@ All plot helpers return the matplotlib ``Figure`` so the caller can
 
 from __future__ import annotations
 
+import io
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -147,13 +148,15 @@ def load_manifests(cfg=None) -> dict[str, pd.DataFrame]:
     """
     from src.data.preprocessing import DATASET_METADATA, apply_dataset_specific_fixes
     from src.data.register import MANIFEST_COLUMNS, compute_manifest_row
+    from src.utils.result_store import ReportFiles
 
     paths = _resolve_paths(cfg)
     result = {}
     for track in ("pd", "lgd"):
         path = paths[f"manifest_{track}"]
-        if path.is_file() and path.stat().st_size:
-            result[track] = pd.read_csv(path)
+        reader = ReportFiles("general", path.parent)
+        if reader.has(path) and reader.read(path):
+            result[track] = reader.csv(path)
             continue
         key = _cache_key(f"reconstructed_manifest:{track}", cfg)
         if key not in _SUMMARY_CACHE:
@@ -234,6 +237,35 @@ def _round_summary(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def _raw_dimensions(path: Path, meta: dict, *, chunk_rows: int = 4096) -> dict:
+    """Measure the delivered CSV without materialising all predictors in memory.
+
+    The widest raw input has almost 3,000 columns. Keep the target text until all
+    batches have arrived so a late non-numeric label cannot change how individual
+    chunks treat distinct values such as "01" and "1".
+    """
+    header = meta.get("header", "infer")
+    target = meta["target_column"]
+    columns = pd.read_csv(path, nrows=0, header=header).columns
+    present = target in columns
+    n_rows = n_missing = 0
+    labels = io.StringIO()
+    with pd.read_csv(path, header=header, chunksize=chunk_rows, low_memory=False,
+                     dtype={target: str} if present else None) as reader:
+        for batch in reader:
+            n_rows += len(batch)
+            n_missing += int(batch.isna().sum().sum())
+            if present:
+                batch[target].to_csv(labels, header=False, index=False)
+    distinct = np.nan
+    if present:
+        labels.seek(0)
+        distinct = int(pd.read_csv(labels, header=None, low_memory=False)[0].nunique()) if n_rows else 0
+    return dict(raw_rows=n_rows, raw_cols=len(columns),
+                missing_cells_rate=n_missing / max(1, n_rows * len(columns)),
+                target_in_raw=present, raw_target_unique=distinct)
+
+
 def raw_corpus_summary(cfg=None, *, refresh: bool = False) -> pd.DataFrame:
     """One row per raw CSV under ``data/raw/{pd,lgd}/``.
 
@@ -285,22 +317,11 @@ def raw_corpus_summary(cfg=None, *, refresh: bool = False) -> pd.DataFrame:
                 "raw_target_unique": np.nan, "source": meta["source"],
             })
             continue
-        from src.data.preprocessing import read_raw
-        df = read_raw(p, dataset_id) if dataset_id in DATASET_METADATA else pd.read_csv(p, low_memory=False)
-        n_missing = int(df.isna().sum().sum())
-        cells = max(1, df.shape[0] * df.shape[1])
         rows.append({
             "track": track,
             "dataset_id": dataset_id,
-            "raw_rows": df.shape[0],
-            "raw_cols": df.shape[1],
-            "missing_cells_rate": n_missing / cells,
+            **_raw_dimensions(p, meta),
             "file_mb": p.stat().st_size / (1024 * 1024),
-            "target_in_raw": meta["target_column"] in df.columns,
-            "raw_target_unique": (
-                int(df[meta["target_column"]].dropna().nunique())
-                if meta["target_column"] in df.columns else np.nan
-            ),
             "source": meta["source"],
         })
     out = _round_summary(pd.DataFrame(rows))

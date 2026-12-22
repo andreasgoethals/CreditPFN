@@ -2,7 +2,7 @@
 
 Calls, in order:
 
-    1. register              → output CreditPFN/general/manifests/manifest_{pd,lgd}.csv
+    1. register              → output/general/manifests/manifest_{pd,lgd}.csv
     2. sanitize              → data/processed/{pd,lgd}/<id>.sanitized.csv
 
 Both stage modules are each callable on their own (``python -m
@@ -157,7 +157,8 @@ def run(
 def _run(fresh: bool, datasets: list[str] | None, log_path: Path | str | None, cfg) -> int:
     if cfg is None:
         cfg = _load_cfg()
-    from src.utils.paths import activate_experiment
+    from src.utils.paths import activate_experiment, require_production_context
+    require_production_context()
     activate_experiment(cfg)
     # Resolve the data root from cfg.paths.data_source BEFORE any path
     # resolution downstream. The yaml knob is a no-op if the env var is

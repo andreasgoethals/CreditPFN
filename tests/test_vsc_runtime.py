@@ -205,7 +205,7 @@ def test_diagnostics_use_gpfs_and_publish_even_on_graceful_interruption(tmp_path
     from src.utils.training_files import TrainingFiles
     monkeypatch.setenv("SLURM_CLUSTER_NAME", "mindwell")
     monkeypatch.setenv("VSC_SCRATCH_GPFS1", str(tmp_path / "gpfs"))
-    destination = tmp_path / "project/output CreditPFN/experiment0/training/pd"
+    destination = tmp_path / "project/output/experiment0/training/pd"
     destination.mkdir(parents=True)
     (destination / "trial.resources.csv").write_text("old sample\n")
     files = TrainingFiles(destination, "trial")

@@ -12,10 +12,16 @@ from src.eval.context_curve import fold_indices, score_cell
 from src.eval.dataset_loader import load_processed_dataset
 from src.utils.atomic import write_json
 from src.utils.experiment import code_identity, file_digest
-from src.utils.paths import processed_dir, resolve_base_checkpoint
+from src.utils.paths import (
+    processed_dir,
+    require_production_context,
+    resolve_base_checkpoint,
+    resolve_output_path,
+)
 
 
 def replay():
+    require_production_context()
     dataset, fold = "0012.home_credit", 3
     design = load_design()
     data = load_processed_dataset("pd", dataset)
@@ -43,11 +49,13 @@ def replay():
                 first[start] = arrays
                 continue
             diffs = {}
+            if set(first[start]) != set(arrays) or not {"prediction", "validation_prediction"} <= set(arrays):
+                raise RuntimeError(f"{start}: missing or inconsistent replay arrays")
             for key, values in arrays.items():
                 reference = first[start][key]
                 if key in ("prediction", "validation_prediction"):
-                    if reference.shape != values.shape:
-                        raise RuntimeError(f"{start}: inconsistent {key} shape")
+                    if reference.shape != values.shape or not values.size or reference.dtype != values.dtype:
+                        raise RuntimeError(f"{start}: inconsistent {key} shape or dtype")
                     diffs[key] = float(np.max(np.abs(reference - values)))
                 else:
                     np.testing.assert_array_equal(reference, values)
@@ -64,6 +72,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("receipt", type=Path)
     args = parser.parse_args()
+    receipt = resolve_output_path(args.receipt)
+    if receipt.exists():
+        raise FileExistsError(receipt)
     report = replay()
-    write_json(args.receipt, report, exclusive=True)
+    write_json(receipt, report, exclusive=True)
     raise SystemExit(0 if report["passed"] else 1)

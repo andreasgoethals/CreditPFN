@@ -31,7 +31,7 @@ echo "commit=$(git rev-parse HEAD)"
 source scripts/slurm/_activate_env.sh
 # Keep review and submission consistent even when two controllers start together. Independent
 # campaign submitters share the lock. Slurm releases the descriptor if its controller dies.
-gate_dir="$CREDITPFN_OUTPUT_ROOT/output CreditPFN/experiment0/manifests/pilots"
+gate_dir="$CREDITPFN_OUTPUT_ROOT/output/experiment0/manifests/pilots"
 mkdir -p "$gate_dir"
 exec 9>>"$gate_dir/controller.lock"
 case "$action" in

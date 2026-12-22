@@ -69,7 +69,7 @@ def test_primary_holm_family_is_the_declared_sixteen(monkeypatch):
                        .clip(lower=pd_rows.sort_index()))                # never smaller than with all 16
 
 
-def test_the_newest_row_of_a_fold_decides(monkeypatch, tmp_path):
+def test_the_newest_row_of_a_fold_decides(isolated_output, monkeypatch, tmp_path):
     from src.utils import paths
     from src.utils.experiment import file_digest
     root = tmp_path / "PD"
@@ -166,7 +166,7 @@ def test_task_list_cache_round_trips_and_is_keyed(monkeypatch, tmp_path):
     assert ct.campaign_tasks("finetune")[0]["fold"] == 9                    # stale cache is ignored
 
 
-def test_task_results_ignore_metrics_without_a_receipt(monkeypatch, tmp_path):
+def test_task_results_ignore_metrics_without_a_receipt(isolated_output, monkeypatch, tmp_path):
     from src.utils import paths
     from src.utils.experiment import file_digest
     folder = tmp_path / "finetune"

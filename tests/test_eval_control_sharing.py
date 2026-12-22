@@ -36,7 +36,7 @@ def share(target):
 
 
 def test_published_control_shared_without_copy_or_overwrite(tmp_path):
-    root = tmp_path/"output CreditPFN"
+    root = tmp_path/"output"
     key = "a"*64
     donor = root/"reference/evaluation_cache"/(key+".json.gz")
     artifact(donor, key)
@@ -62,7 +62,7 @@ def test_published_control_shared_without_copy_or_overwrite(tmp_path):
 
 
 def test_incomplete_wrong_key_and_unpublished_controls_are_not_accepted(tmp_path):
-    root = tmp_path/"output CreditPFN"
+    root = tmp_path/"output"
     donor = root/"reference/evaluation_cache"
     artifact(donor/("b"*64+".json.gz"), "b"*64, fold_count=4)
     artifact(donor/("c"*64+".json.gz"), "d"*64)
@@ -76,6 +76,6 @@ def test_incomplete_wrong_key_and_unpublished_controls_are_not_accepted(tmp_path
 
 
 def test_nonresearch_cache_is_untouched(tmp_path):
-    target = tmp_path/"output CreditPFN/experiment0/evaluation_cache"
+    target = tmp_path/"output/experiment0/evaluation_cache"
     assert share(target).returncode == 0
     assert not target.exists()

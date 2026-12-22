@@ -13,13 +13,13 @@ def test_eval_resume_does_not_borrow_another_split(tmp_path, monkeypatch):
     from src.model.base import ModelHandle
     monkeypatch.setenv("CREDITPFN_OUTPUT_ROOT", str(tmp_path))
     h = ModelHandle(name="xgboost", track="pd", source="baseline", task_type="classification")
-    folder = tmp_path / "output CreditPFN/general/results/PD" / _method_dirname(h)
+    folder = tmp_path / "output/general/results/PD" / _method_dirname(h)
     folder.mkdir(parents=True)
     pd.DataFrame([dict(test_dataset_id="demo", fold_idx=0, status="OK")]).to_csv(
         folder / "exp1v2_s00_20260922_120000.csv", index=False)
-    assert not find_existing_results(h, "demo", track="pd", results_base_dir="output CreditPFN/general/results",
+    assert not find_existing_results(h, "demo", track="pd", results_base_dir="output/general/results",
                                      n_folds_required=1, run_name="exp1v2_s01")
-    assert find_existing_results(h, "demo", track="pd", results_base_dir="output CreditPFN/general/results",
+    assert find_existing_results(h, "demo", track="pd", results_base_dir="output/general/results",
                                  n_folds_required=1, run_name="exp1v2_s00")
 
 
@@ -64,7 +64,24 @@ def test_structured_logger_preserves_traceback():
     assert "Traceback" in text and "RuntimeError: diagnostic marker" in text
 
 
-def test_exploration_reconstructs_missing_manifest_without_writing(tmp_path, monkeypatch):
+@pytest.mark.parametrize("header", ["infer", None])
+def test_streamed_raw_inventory_matches_whole_csv(tmp_path, header):
+    from src.data.exploration import _raw_dimensions
+
+    table = tmp_path / "example.csv"
+    table.write_text(('x,y\n' if header else '') + '1,01\n,1\n"3,4",red\n4,\n5,red\n')
+    expected = pd.read_csv(table, header=header, low_memory=False)
+    stats = _raw_dimensions(table, {"target_column": "y", "header": header}, chunk_rows=2)
+    assert (stats["raw_rows"], stats["raw_cols"]) == expected.shape
+    assert stats["missing_cells_rate"] == expected.isna().to_numpy().mean()
+    assert stats["target_in_raw"] == ("y" in expected)
+    if "y" in expected:
+        assert stats["raw_target_unique"] == expected.y.nunique() == 3
+    else:
+        assert pd.isna(stats["raw_target_unique"])
+
+
+def test_exploration_reconstructs_missing_manifest_without_writing(isolated_output, tmp_path, monkeypatch):
     from src.data import exploration, preprocessing, register
     metadata = {"demo": dict(track="pd", task_type="classification", target_column="y",
                              source="test", source_url="", categorical_columns=[])}

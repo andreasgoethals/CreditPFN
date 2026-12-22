@@ -28,7 +28,7 @@ def test_generated_config_selects_its_log_folder(tmp_path, config):
     owner = OmegaConf.load(path).experiment.output_group
     subprocess.run([bash_path(), "-c", 'source scripts/slurm/_job_log.sh; start_job_log contract; echo "OWNER=$CREDITPFN_EXPERIMENT"'],
                    cwd=ROOT, env=_env(tmp_path, CREDITPFN_CONFIG=str(path)), check=True)
-    log = (tmp_path / "output CreditPFN" / owner / "logs/contract_9000_r0.log").read_text(encoding="utf-8")
+    log = (tmp_path / "output" / owner / "logs/contract_9000_r0.log").read_text(encoding="utf-8")
     assert f"OWNER={owner}" in log and "END exit_code=0" in log
 
 
@@ -53,7 +53,7 @@ def test_job_exit_removes_only_a_successful_owned_cache(tmp_path, exit_code):
     assert result.returncode == exit_code
     assert cache.exists() == bool(exit_code)
     assert (peer / "keep").read_bytes() == b"peer"
-    log = tmp_path / "output CreditPFN/experiment0/logs/cachetest_9000_r0.log"
+    log = tmp_path / "output/experiment0/logs/cachetest_9000_r0.log"
     assert f"END exit_code={exit_code}" in log.read_text(encoding="utf-8")
 
 

@@ -131,7 +131,7 @@ def build_dataset_pool(track: str) -> list[DatasetRef]:
     CSV, exactly as :func:`src.data.register.infer_categorical_numerical` computes them for the
     manifest.
 
-    Deliberately so: nothing under ``output CreditPFN/`` is required to START a run — that folder
+    Deliberately so: nothing under ``output/`` is required to START a run — that folder
     holds only results the code produces. A dataset with no processed CSV is skipped silently; the pipeline's
     ``_ensure_processed`` hook materialises missing CSVs before training.
     """

@@ -1,7 +1,7 @@
 """Synthetic second-campaign evidence in the exact schemas the loaders read.
 
 Used only by tests (and to look at the figures before real results exist). Values are random
-draws with plausible scales; they are not results and are never written to `output CreditPFN/`.
+draws with plausible scales; they are not results and are never written to `output/`.
 """
 from __future__ import annotations
 

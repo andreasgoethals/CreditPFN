@@ -6,7 +6,7 @@ repo="$PWD"
 project="${CREDITPFN_PROJECT_ROOT:-${VSC_PROJECT_ROOT:-/gpfs1/project/prj_00013}}"
 [[ "$(basename "$project")" == CreditPFN ]] || project="$project/CreditPFN"
 destination="$project/runtimes/$identifier"
-spec="$repo/output CreditPFN/experiment0/runtime/$identifier"
+spec="$repo/output/experiment0/runtime/$identifier"
 [[ ! -e "$destination" && ! -e "$spec" ]] || { echo 'Version already exists; inspect before retrying'; exit 2; }
 module load hpc-container-wrapper/0.4.2
 scratch=$(realpath -e "${VSC_SCRATCH_LUSTRE1:?}")

@@ -46,35 +46,56 @@ LoRA and DiagScale use L2-SP on their effective weight change.
 
 Training and evaluation run on the VSC Mindwell B200 GPUs in a sealed container. The Git checkout
 and compact logs live on VSC DATA; datasets, checkpoints, predictions and detailed results on the
-GPFS project storage. The output folder is `output CreditPFN/` on both tiers.
+GPFS project storage. This revision uses `output/` on both tiers. Earlier releases used
+`output CreditPFN/`. Keep frozen jobs with their original release. A historical pilot pass
+cannot authorize a new checkout.
 
 Before E1, the Experiment 0 controller resolves the full grid, checks each reference benchmark
 against the current weights and input data, and times a full target fine-tuning fold per model
 and task. Its versioned receipts bind the campaign release to the validated source, runtime and
 input snapshot. Each new full validation preserves earlier pilot outputs.
 The E5 recovery pilot interrupts and resumes a fine-tuning candidate from its latest completed epoch.
-Experiment 0 passed on 22 November 2026. All RQ1 training and evaluation workers, including the 500 target fine-tuning folds, had completed by 28 November.
+The [saved analyses](output/All_Results.md) cover the November pilot series, RQ1 and RQ2.
+RQ3 has a prespecified design. Its incomplete runs cannot establish the effect of those choices.
 
 ## Local tests and notebooks
 
-From this repository in Windows PowerShell:
+Follow the [reproduction guide](documentation/README.md) for the Windows CPU environment.
+From the checkout root in PowerShell, check the pinned dependencies and run the tests.
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q
+python -B -m src.utils.dev sync --extra dev
+python -B -m src.utils.dev run python -m pytest -q
 ```
+
+After [verifying and selecting the results](documentation/UTILITIES.md), run the whole
+collection from the project environment with one call. Each notebook has its own kernel.
+The runner limits concurrency by available CPU and memory and starts the longest reports
+first. It publishes the results in notebook order.
+
+```python
+from src.utils.run_notebooks import run_all
+
+results = run_all()
+```
+
+The equivalent command returns a nonzero exit status if any notebook fails.
 
 ```powershell
-.\.venv\Scripts\python.exe -m src.utils.run_notebooks --workers 2
+python -B -m src.utils.dev run python -m src.utils.run_notebooks
 ```
 
-The local `.venv` matches the cluster container's exact pins (`config/runtime/`,
-`tests/test_environment_parity.py`). Notebooks live in
+For machines with a separate concurrency policy, see the
+[resource controls](documentation/README.md#running-notebooks).
+
+The Windows environment at `%USERPROFILE%\Project Work\CreditPFN\.venv` uses CPython
+3.13.11 and a CPU build of PyTorch. The [parity tests](tests/test_environment_parity.py)
+compare shared scientific pins with the sealed GPU environment. Notebooks live in
 `notebooks/{rq1,rq2,rq3,experiment0,general,appendix}`, contain no functions or classes, call
 `src/` only and end with a complete text summary. The appendix notebooks are generated from the
 results notebooks (`python -m src.utils.appendix_notebooks`). Figures are
 drawn for Springer LNCS (122 mm wide, vector PDF, no figure-level title) in
-`output CreditPFN/figures/<group>/`; `CAPTIONS.md` holds their captions and titles, and
-`output CreditPFN/All_Results.md` the notebook summaries.
+`output/figures/<group>/`. The [captions](output/CAPTIONS.md) link to these local PDFs.
 
 | Question | Where to start | What to compare |
 |---|---|---|
@@ -89,10 +110,11 @@ drawn for Springer LNCS (122 mm wide, vector PDF, no figure-level title) in
 Reusable code lives in `src/`; entry points are `scripts/{data,train,eval}_pipeline.py` and
 `scripts/probe_row_cap.py`, submitted through `scripts/slurm/`. `tfm-library/` (literature) and
 `vsc-library/` (VSC infrastructure) are pinned read-only submodules. Datasets, checkpoints and
-credentials are never committed. The detailed project documentation lives in the local, Git-ignored `docs/` directory.
+credentials stay outside Git. See [documentation](documentation/README.md) for setup,
+storage, reproducibility and the limits of the public evidence.
 
 ## Based on the repository template
 
 Based on [andreasgoethals/0.-Template](https://github.com/andreasgoethals/0.-Template), which
-describes the starting layout and utilities. The shared figure tree (`output CreditPFN/figures/`)
-and the output directory name are deliberate project-specific deviations.
+describes the starting layout and utilities. CreditPFN keeps the Windows platform lock,
+separate GPU runtime and shared figure tree for the LNCS paper.

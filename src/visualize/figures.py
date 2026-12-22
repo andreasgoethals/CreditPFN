@@ -1,7 +1,7 @@
 """One publication tree, with disjoint notebook ownership and paper captions.
 
-PDFs: output CreditPFN/figures/<group>/<group>__<notebook>__<NN>_<name>.pdf
-Metadata: output CreditPFN/figures/<group>/_metadata/<notebook>.json
+PDFs: output/figures/<group>/<group>__<notebook>__<NN>_<name>.pdf
+Metadata: output/figures/<group>/_metadata/<notebook>.json
 
 Constructing a saver removes that notebook's previous figures; other notebooks and
 scientific evidence are never cleared by it.
@@ -9,6 +9,7 @@ scientific evidence are never cleared by it.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import stat
@@ -16,9 +17,12 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 
+from src.utils.atomic import write_json
 from src.utils.paths import REPO_ROOT
+from src.utils.workspace import reject_links
 from src.visualize.paths import (
     PUBLICATION_GROUPS,
+    captions_path,
     figure_prefix,
     figures_dir,
     notebook_figures_dir,
@@ -47,20 +51,39 @@ def read_manifest(notebook: str) -> list[dict]:
         return []
 
 
-def clear(notebook: str) -> int:
-    """Remove this notebook's PDFs and metadata, preserving other notebooks and run evidence."""
-    removed = 0
+def _digest(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _verified_files(notebook: str) -> list[Path]:
+    """List removable files without touching a notebook or its figures."""
     folder = notebook_figures_dir(notebook)
-    for path in folder.glob(figure_prefix(notebook) + "*.pdf"):
-        _guard(path, folder)
-        if path.is_file():
-            path.unlink()
-            removed += 1
-    path = manifest_path(notebook)
-    if path.is_file():
+    metadata = manifest_path(notebook)
+    reject_links(metadata)
+    if not metadata.is_file():
+        return []
+    entries = json.loads(metadata.read_text(encoding="utf-8"))
+    owned = []
+    for entry in entries:
+        stem = entry["stem"]
+        if not stem.startswith(figure_prefix(notebook)) or Path(stem).name != stem:
+            raise ValueError(f"Unrecognized figure in {metadata.name}")
+        pdf = folder / (stem + ".pdf")
+        _guard(pdf, folder)
+        if pdf.is_file():
+            if pdf in owned or entry.get("sha256") != _digest(pdf):
+                raise ValueError(f"Preserving changed or unverified PDF {pdf.name}")
+            owned.append(pdf)
+    return [*owned, metadata]
+
+
+def clear(notebook: str) -> int:
+    """Remove only figures with a matching manifest and content hash."""
+    files = _verified_files(notebook)
+    for path in files:
         path.unlink()
-        removed += 1
-    return removed
+    return len(files)
 
 
 def _prune_empty(folder: Path) -> None:
@@ -87,16 +110,22 @@ def _prune_empty(folder: Path) -> None:
         folder = folder.parent
 
 
-def clear_collection(notebooks: tuple[str, ...]) -> None:
-    """Full reruns also retire figures from notebooks that were renamed or removed."""
+def clear_collection(notebooks: tuple[str, ...], *, full: bool = True) -> None:
+    """Check all owners before cleanup. Only full reruns retire renamed notebooks."""
     owners = set(notebooks)
-    for group in PUBLICATION_GROUPS:
-        root = figures_dir() / group / "_metadata"
-        owners.update(group + "/" + p.relative_to(root).with_suffix("").as_posix()
-                      for p in root.rglob("*.json"))
+    if full:
+        for group in PUBLICATION_GROUPS:
+            root = figures_dir() / group / "_metadata"
+            reject_links(root)
+            owners.update(group + "/" + p.relative_to(root).with_suffix("").as_posix()
+                          for p in root.rglob("*.json"))
+    for name in sorted(owners):
+        _verified_files(name)
     for name in sorted(owners):
         clear(name)
-    (figures_dir() / "CAPTIONS.md").unlink(missing_ok=True)
+    if not full:
+        return
+    captions_path().unlink(missing_ok=True)
     # Only the full pre-execution cleanup may prune shared publication folders: an individual
     # worker must not remove an empty directory another saver is about to write into.
     for folder in sorted(figures_dir().rglob("*"), key=lambda p: len(p.parts), reverse=True):
@@ -165,8 +194,10 @@ class FigureSaver:
         stem = f"{self.prefix}{index:02d}_{_slug(name)}"
         path = self.folder / f"{stem}.pdf"
         _guard(path, self.folder)
-        fig.savefig(path, format="pdf", dpi=DPI)
-        entry = {"index": index, "stem": stem, "name": name, "caption": caption.strip()}
+        with path.open("xb") as target:
+            fig.savefig(target, format="pdf", dpi=DPI, metadata={"CreationDate": None})
+        entry = {"index": index, "stem": stem, "name": name, "caption": caption.strip(),
+                 "sha256": _digest(path)}
         if title:
             entry["title"] = title.strip()   # what is compared; not drawn (LNCS: the caption leads)
         if provenance:
@@ -174,9 +205,7 @@ class FigureSaver:
         self.entries.append(entry)
         # Rewritten after every figure, so a notebook that dies halfway still has a manifest
         # describing the figures it did produce.
-        manifest_path(self.notebook).write_text(
-            json.dumps(self.entries, indent=2), encoding="utf-8"
-        )
+        write_json(manifest_path(self.notebook), self.entries)
 
     def summary(self) -> str:
         """What was saved, for the notebook's final `print` — so `All_Results.md` says what the run
@@ -204,7 +233,8 @@ def _slug(name: str) -> str:
 
 def _guard(path: Path, folder: Path) -> None:
     """Refuse to write outside this notebook's own folder — a `..` in a figure name would put a
-    generated file outside `output CreditPFN/`, the one rule the layout rests on."""
+    generated file outside `output/`, the one rule the layout rests on."""
+    reject_links(path)
     if folder.resolve() != path.resolve().parent:
         raise ValueError(
             f"figure would be written to {path.resolve()}, outside {folder.resolve()}. "

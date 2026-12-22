@@ -172,7 +172,8 @@ def run(kind: str, index: int, *, references: dict | None = None, slug: str | No
         interrupt_finetune: bool = False) -> Path:
     from filelock import FileLock
 
-    from src.utils.paths import results_dir
+    from src.utils.paths import require_production_context, results_dir
+    require_production_context()
     if kind not in KINDS:
         raise ValueError(f"Unknown task kind {kind!r}")
     design = load_design()
