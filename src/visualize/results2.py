@@ -27,6 +27,7 @@ from src.visualize.campaign2 import (
     SEED_LIST,
     SLOPE_QUANTITIES,
 )
+from src.visualize.primary import _limits, _position, effect_ticks, tick_label
 from src.visualize.primary import primary_forest as primary_forest
 
 TRACKS = ("pd", "lgd")
@@ -138,8 +139,12 @@ def monitor_development(curves: pd.DataFrame, band: pd.DataFrame | None = None, 
             if r == 0:
                 ax.set_title(model)
             if c == 0:
-                ax.set_ylabel(f"{TRACK_NAME[track]}: Δ {SCORE[track]}")
+                ax.set_ylabel(f"{TRACK_NAME[track]} · Δ {SCORE[track]} × 10³")
+                ax.yaxis.set_major_formatter(lambda value, _: tick_label(value))
             if r == len(tracks) - 1:
+                if x == "successful_updates" and curves[x].max() > 0:
+                    last = int(curves[x].max())
+                    ax.set_xticks(sorted({0, last // 2, last}))
                 ax.set_xlabel("Successful updates" if x == "successful_updates" else "Rows processed")
     for scope in MONITOR_SCOPES:
         if scope in set(curves.scope):
@@ -233,62 +238,114 @@ def arm_trajectories(rows: list[dict], arms: pd.DataFrame, *, title: str):
 
 
 # ------------------------------------------------------------------- RQ1 endpoint figures
+#: Marker per training policy. Squares are reserved for the non-credit control (E4).
+REFERENCE_MARKER = style.POLICY_MARKERS["FP16"]
+ALTERNATIVE_MARKER = style.POLICY_MARKERS["BF16"]
+
+
+def _sparse_ticks(low: float, high: float) -> list[float]:
+    """Thin the project's effect ticks for a narrow panel, keeping zero and the outer values."""
+    gap = float(_position(high) - _position(low)) / (style.CONTINUOUS_TICKS + 1)
+    kept = [0.0]
+    for value in sorted((v for v in effect_ticks(low, high) if v != 0), key=abs, reverse=True):
+        # A one-digit positive label fits closer to zero than a long negative label.
+        if all(abs(float(_position(value) - _position(tick))) >=
+               (gap / 2 if tick == 0 and len(tick_label(value)) == 1 else gap) for tick in kept):
+            kept.append(value)
+    return sorted(kept)
+
+
+def _effect_axis(ax, low: float, high: float, ticks: list[float]) -> None:
+    """Asinh axis of score changes, labelled in thousandths."""
+    ax.set_xscale("asinh", linear_width=style.EFFECT_LINEAR_WIDTH)
+    ax.set_xlim(low, high)
+    ax.set_xticks(ticks, [tick_label(v) for v in ticks])
+    ax.xaxis.set_minor_locator(NullLocator())
+    ax.grid(axis="x", alpha=0.25)
+
+
+def _finite(values) -> np.ndarray:
+    values = np.asarray(values, dtype=float).ravel()
+    return values[np.isfinite(values)]
+
+
 def table_gains(gains: pd.DataFrame, seeds: pd.DataFrame | None = None, *, track: str, title: str):
-    """Columns: model; rows: held-out credit tables. Five-fold gain of CPT over the original
-    model per table (seed 42, E1); with E2, a line spans the seeds' gains and a filled marker
-    means all seeds agree in sign and exceed their range."""
+    """Columns: model; rows: held-out credit tables in table-ID order. Five-fold gain of CPT over
+    the original model per table (seed 42, E1) on one asinh axis shared by all models. With E2, a
+    line spans the seeds' gains and a filled marker means that all seeds agree in sign and that
+    the smallest absolute gain exceeds their range. Without complete seeds a marker stays open."""
     if _empty(gains):
         return None
     g = gains[gains.credit & gains.complete & (gains.arm == 0)]
     if g.empty:
         return None
+    if g.duplicated(["model", "test_dataset_id"]).any() or not np.isfinite(g.gain).all():
+        raise ValueError("Expected one finite E1 change per model and held-out table")
     models = _models(g)
-    order = list(g.groupby("test_dataset_id").gain.mean().sort_values().index)
+    order = sorted(g.test_dataset_id.unique())
     ypos = {t: i for i, t in enumerate(order)}
-    fig, axes = plt.subplots(1, len(models), sharey=True, squeeze=False,
-                             figsize=(style.WIDTH_FULL, _height(len(order), style.TABLE_ROW_HEIGHT)))
     has_seeds = not _empty(seeds)
-    used = []
+    columns = [c for c in seeds.columns if c.startswith("gain_seed")] if has_seeds else []
+    used, spans = [], {}
+    plotted = list(_finite(g.gain))
+    partial = False
+    for model in models:
+        spans[model] = []
+        if not has_seeds:
+            continue
+        ids = g.loc[g.model == model, "test_dataset_id"]
+        s = seeds[(seeds.model == model) & seeds.credit & seeds.test_dataset_id.isin(ids)]
+        if s.test_dataset_id.duplicated().any():
+            raise ValueError("Duplicate E2 seed range for a held-out table")
+        partial = partial or len(s) != len(ids)
+        used.append(s.assign(panel=model))
+        stable = s.beyond_noise.isin([True])
+        for table, beyond, row in zip(s.test_dataset_id, stable, s[columns].to_numpy(dtype=float)):
+            values = _finite(row)
+            if table not in ypos or not len(values):
+                continue
+            complete = len(values) == len(SEED_LIST)
+            partial = partial or not complete
+            spans[model].append((table, values.min(), values.max(), bool(beyond) and complete))
+            plotted += [values.min(), values.max()]
+    low, high = _limits(plotted)
+    ticks = _sparse_ticks(low, high)
+    # One extra row of height holds the second line of the axis label.
+    fig, axes = plt.subplots(1, len(models), sharex=True, sharey=True, squeeze=False,
+                             figsize=(style.WIDTH_FULL, _height(len(order) + 1, style.TABLE_ROW_HEIGHT)))
     for ax, model in zip(axes[0], models):
         color = style.model_color(model)
         sub = g[g.model == model]
-        beyond = set()
-        if has_seeds:
-            s = seeds[(seeds.model == model) & seeds.credit]
-            columns = [c for c in s.columns if c.startswith("gain_seed")]
-            for row in s.itertuples():
-                if row.test_dataset_id in ypos:
-                    values = [getattr(row, c) for c in columns]
-                    ax.hlines(ypos[row.test_dataset_id], min(values), max(values), color=color,
-                              linewidth=style.TABLE_CURVE_LINE * 1.6, alpha=0.8)
-            beyond = set(s[s.beyond_noise].test_dataset_id)
-            used.append(s.assign(panel=model))
-        y = sub.test_dataset_id.map(ypos)
-        filled = sub.test_dataset_id.isin(beyond) if has_seeds else pd.Series(True, index=sub.index)
-        ax.scatter(sub.gain[filled], y[filled], s=style.POINT_SIZE, color=color, zorder=3)
-        ax.scatter(sub.gain[~filled], y[~filled], s=style.POINT_SIZE, facecolors=style.HOLLOW_FACE,
-                   edgecolors=color, zorder=3)
-        ax.axvline(sub.gain.mean(), color=color, linestyle="--", linewidth=0.9)
         _zero(ax, "x")
+        for table, start, end, _ in spans[model]:
+            ax.hlines(ypos[table], start, end, color=color, linewidth=style.INTERVAL_LINE)
+        filled = sub.test_dataset_id.isin({table for table, _, _, beyond in spans[model] if beyond})
+        y = sub.test_dataset_id.map(ypos)
+        ax.scatter(sub.gain[filled], y[filled], s=style.POINT_SIZE, facecolors=color,
+                   edgecolors=color, linewidths=0.8, zorder=3)
+        ax.scatter(sub.gain[~filled], y[~filled], s=style.POINT_SIZE, facecolors=style.HOLLOW_FACE,
+                   edgecolors=color, linewidths=0.8, zorder=3)
+        ax.axvline(sub.gain.mean(), **{**style.BASELINE_LINE, "color": color})
         ax.set_title(model)
-        ax.xaxis.set_major_locator(MaxNLocator(nbins=2, min_n_ticks=2))
-        ax.xaxis.set_major_formatter(lambda value, _: f"{1000 * value:g}")
-        ax.grid(axis="x", alpha=0.25)
-    axes[0, 0].set_yticks(range(len(order)),
-                          [style.table_axis_label(t).removesuffix(" (LGD)") for t in order])
+        ax.set_xlabel(f"Δ {SCORE[track]} × 10³\n(asinh scale)")
     for ax in axes[0]:
-        ax.set_xlabel(f"Δ {SCORE[track]} × 10³")
-    axes[0, 0].set_ylim(-0.7, len(order) - 0.3)
-    ref = style.COLORS["mean"]
+        _effect_axis(ax, low, high, ticks)
+    first = axes[0, 0]
+    first.set_yticks(range(len(order)),
+                     [style.table_axis_label(t).removesuffix(" (LGD)") for t in order])
+    first.set_ylim(len(order) - 0.3, -0.7)
+    ink = style.COLORS["mean"]
     if has_seeds:
-        _proxy_point(axes[0, 0], "Consistent beyond seed spread", color=ref, s=style.POINT_SIZE)
-        _proxy_point(axes[0, 0], "Other seed patterns", facecolors=style.HOLLOW_FACE, edgecolors=ref,
-                     s=style.POINT_SIZE)
-        _proxy_line(axes[0, 0], f"Range over seeds {_seed_text()}", color=ref, linewidth=style.TABLE_CURVE_LINE * 1.6)
+        _proxy_point(first, "Consistent beyond seed spread", color=ink, s=style.POINT_SIZE)
+        _proxy_point(first, "Other seed patterns", facecolors=style.HOLLOW_FACE, edgecolors=ink,
+                     linewidths=0.8, s=style.POINT_SIZE)
+        _proxy_line(first, "Range over available seeds" if partial else f"Range over seeds {_seed_text()}",
+                    color=ink, linewidth=style.INTERVAL_LINE)
     else:
-        _proxy_point(axes[0, 0], "Seed 42 (E1)", color=ref, s=style.POINT_SIZE)
-    _proxy_line(axes[0, 0], "Equal-table mean (seed 42)", color=ref, linestyle="--", linewidth=0.9)
-    axes[0, 0].legend()
+        _proxy_point(first, "Seed 42 (E1), stability not assessed", facecolors=style.HOLLOW_FACE,
+                     edgecolors=ink, linewidths=0.8, s=style.POINT_SIZE)
+    _proxy_line(first, "Equal-table mean (seed 42)", **{**style.BASELINE_LINE, "color": ink})
+    first.legend()
     fig.suptitle(title)
     return _report(fig, per_table_gain=g[["model", "test_dataset_id", "gain", "original", "folds"]],
                    seed_gains=pd.concat(used) if used else None)
@@ -302,35 +359,74 @@ ADAPTATION_ROWS = (("cpt_change", "CPT − original"), ("finetune_change", "FT �
 
 
 def precision_effect(paired: pd.DataFrame, *, title: str):
-    """Equal-table credit gains at the two matched policies, with a common scale within task."""
+    """Columns: task; rows: model. Five-fold credit gains under the two matched training policies.
+    Small markers joined by a thin line show one table under both policies. Larger outlined
+    markers show the equal-table means, E1 above and E3 below the tables."""
     if _empty(paired):
         return None
+    if paired.duplicated(["track", "model", "policy", "test_dataset_id"]).any():
+        raise ValueError("Duplicate E3 table and policy")
+    if not np.isfinite(paired[["gain_reference", "gain_alternative"]].to_numpy(dtype=float)).all():
+        raise ValueError("E3 requires two finite gains for each paired table")
+    if (paired.groupby(["track", "model"]).policy.nunique() != 1).any():
+        raise ValueError("Expected one E3 alternative per model and task")
     summary = (paired.groupby(["track", "model", "policy"])
                .agg(reference=("gain_reference", "mean"), alternative=("gain_alternative", "mean"),
                     tables=("test_dataset_id", "nunique")).reset_index())
     tracks = [track for track in TRACKS if track in set(summary.track)]
+    if not tracks:
+        return None
     models = _models(summary)
-    fig, axes = plt.subplots(1, len(tracks), squeeze=False, sharey=True, figsize=style.figsize(style.WIDTH_FULL, 0.42))
+    fig, axes = plt.subplots(1, len(tracks), squeeze=False, sharey=True,
+                             figsize=(style.WIDTH_FULL, _height(len(models), style.ROW_HEIGHT / 2)))
+    ink = style.COLORS["mean"]
     for ax, track in zip(axes[0], tracks):
+        _zero(ax, "x")
+        for boundary in range(len(models) - 1):
+            ax.axhline(boundary + 0.5, color=style.CONNECTOR_COLOR, linewidth=style.CONNECTOR_LINE)
+        plotted, drawn = [], set()
         for row in summary[summary.track == track].itertuples():
             y = models.index(row.model)
             color = style.model_color(row.model)
+            tables = paired[(paired.track == track) & (paired.model == row.model)
+                            & (paired.policy == row.policy)]
+            pairs = tables[["gain_reference", "gain_alternative"]].to_numpy(dtype=float)
+            drawn.add(row.model)
+            plotted += list(pairs.ravel())
             top, bottom = y - style.POLICY_OFFSET, y + style.POLICY_OFFSET
-            ax.plot([row.reference, row.alternative], [top, bottom], color=color, linewidth=style.INTERVAL_LINE)
-            ax.scatter(row.reference, top, s=style.POINT_SIZE, facecolors=style.HOLLOW_FACE, edgecolors=color, zorder=3)
-            ax.scatter(row.alternative, bottom, s=style.POINT_SIZE, color=color, marker=style.CONTRAST_MARKER, zorder=3)
-        _zero(ax, "x")
+            ax.plot(pairs.T, [top, bottom], color=style.CONNECTOR_COLOR, linewidth=style.CONNECTOR_LINE,
+                    zorder=1)
+            for column, lane, marker in ((0, top, REFERENCE_MARKER), (1, bottom, ALTERNATIVE_MARKER)):
+                ax.scatter(pairs[:, column], np.full(len(pairs), lane), s=style.TABLE_MARKER_SIZE,
+                           color=color, marker=marker, alpha=style.POINT_ALPHA, linewidths=0, zorder=2)
+            for mean, lane, marker in (
+                (row.reference, y - style.STRIP_MEAN_OFFSET, REFERENCE_MARKER),
+                (row.alternative, y + style.STRIP_MEAN_OFFSET, ALTERNATIVE_MARKER),
+            ):
+                ax.scatter([mean], [lane], s=style.POINT_SIZE, color=color, marker=marker,
+                           edgecolors=ink, linewidths=style.CONNECTOR_LINE, zorder=3)
+        for y, model in enumerate(models):
+            if model not in drawn:
+                ax.text(0.5, y, "no paired estimate", transform=ax.get_yaxis_transform(), ha="center",
+                        va="center", fontsize=style.ANNOTATION_SIZE, color=style.COLORS["annotation"])
+        low, high = _limits(plotted)
+        _effect_axis(ax, low, high, effect_ticks(low, high))
         ax.set_yticks(range(len(models)), models)
         ax.set_ylim(len(models) - 0.5, -0.5)
+        ax.tick_params(axis="y", length=0)
+        ax.grid(axis="y", visible=False)
         ax.set_title(TRACK_NAME[track])
-        ax.set_xlabel(f"Change in {SCORE[track]}")
-        ax.xaxis.set_major_locator(MaxNLocator(nbins=4))
-    ink = style.COLORS["mean"]
-    _proxy_point(axes[0, 0], "E1 (FP16)", edgecolors=ink, facecolors=style.HOLLOW_FACE, s=style.POINT_SIZE)
-    _proxy_point(axes[0, 0], "E3 (BF16 or FP32)", marker=style.CONTRAST_MARKER, color=ink, s=style.POINT_SIZE)
-    axes[0, 0].legend()
+        ax.set_xlabel(f"Δ {SCORE[track]} × 10³ (asinh scale)")
+    first = axes[0, 0]
+    for label, marker in (("E1 mean (FP16)", REFERENCE_MARKER),
+                          ("E3 mean (BF16 or FP32)", ALTERNATIVE_MARKER)):
+        _proxy_point(first, label, color=ink, marker=marker, s=style.POINT_SIZE)
+    _proxy_line(first, "One table under both policies", color=style.CONNECTOR_COLOR,
+                linewidth=style.CONNECTOR_LINE, marker=REFERENCE_MARKER,
+                markersize=style.TABLE_MARKER_SIZE ** 0.5, markerfacecolor=ink, markeredgewidth=0)
+    first.legend()
     fig.suptitle(title)
-    return _report(fig, precision_means=summary)
+    return _report(fig, precision_means=summary, paired_table_gains=paired)
 
 
 def adaptation_by_size(table: pd.DataFrame, *, title: str):
@@ -863,8 +959,10 @@ def transfer_heatmaps(long: pd.DataFrame, *, track: str, title: str):
     ticks = [v for v in style.EFFECT_TICKS if abs(v) < extent]
     if len(ticks) < 3:
         ticks = [-extent, 0., extent]
+    elif _position(extent) - _position(ticks[-1]) >= _position(style.EFFECT_LINEAR_WIDTH):
+        ticks = [-extent, *ticks, extent]
     bar = fig.colorbar(image, ax=axes.ravel().tolist(), label=f"Δ {SCORE[track]} × 10³ (asinh scale)",
-                       shrink=0.9, ticks=ticks, format=lambda v, _: f"{v * 1000:g}")
+                       shrink=0.9, ticks=ticks, format=lambda v, _: f"{v * 1000:.4g}")
     bar.minorticks_off()
     fig.suptitle(title)
     key = pd.DataFrame([dict(number=int(n), table=display_name(t)) for t, n in codes.items()])

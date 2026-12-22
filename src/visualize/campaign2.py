@@ -574,8 +574,7 @@ def experiment0_tables(summary: dict | None) -> dict[str, pd.DataFrame]:
 
 # ----------------------------------------------------------------------------- display
 #: Caption prefix of every figure drawn under the public table scope (appendix notebooks).
-PUBLIC_CAPTION = ("Public evaluation covers all 17 PD tables and three of the eight LGD tables. "
-                  "Both tasks reuse their trained checkpoints. ")
+PUBLIC_CAPTION = ("Public evaluation reuses the main checkpoints. Multi-table training includes restricted LGD data. ")
 
 
 def pages(fig, name: str, caption: str) -> list:
@@ -1777,6 +1776,56 @@ def context_cohort_curve(table: pd.DataFrame) -> pd.DataFrame:
         incomplete = curve.noncredit_tables != curve.tables
         curve.loc[incomplete, ["noncredit_gain", "credit_minus_noncredit"]] = np.nan
     return curve
+
+
+def context_endpoint_summary(table: pd.DataFrame) -> pd.DataFrame:
+    """Compare capped fold pools separately from the fixed grid, with one vote per table.
+
+    The same portfolio can reach different caps in different folds. Only show a model's
+    paired means when both training arms cover its entire observed portfolio cohort.
+    """
+    if table.empty or "noncredit_gain" not in table:
+        return pd.DataFrame()
+    by = ["track", "model"]
+    keys = [*by, "dataset_id"]
+    full = table.loc[table.full, [*keys, "gain", "noncredit_gain"]].copy()
+    if full.empty:
+        return pd.DataFrame()
+    if full.duplicated(keys).any():
+        raise ValueError("Duplicate E6 full pool")
+    full["credit_minus_noncredit"] = full.gain - full.noncredit_gain
+    cohort = table[keys].drop_duplicates().merge(full, how="left", on=keys, validate="one_to_one")
+    scores = ["gain", "noncredit_gain", "credit_minus_noncredit"]
+    cohort["paired"] = np.isfinite(cohort[scores]).all(axis=1)
+    groups = cohort.groupby(by)
+    counts = groups.paired.agg(tables="size", paired="sum")
+    means = groups[scores].mean()
+    means.loc[counts.paired != counts.tables, :] = np.nan
+    return counts.join(means).reset_index()
+
+
+def context_caption(curve: pd.DataFrame) -> str:
+    """Name the observed common ranges without assuming public and full LGD reach the same size."""
+    if curve.empty:
+        return ""
+    coverage = []
+    fixed = curve[curve.fixed_cohort]
+    for track in ("pd", "lgd"):
+        group = fixed[fixed.track == track]
+        if group.empty:
+            continue
+        limits = group.groupby("model").context_rows.max()
+        if limits.nunique() == 1 and group.tables.nunique() == 1:
+            coverage.append(f"{int(group.tables.iloc[0])} {track.upper()} tables through {int(limits.iloc[0]):,} rows")
+    extent = " and ".join(coverage)
+    extent = f"The common grid covers {extent}. " if extent else ""
+    return (
+        "Gain over the original checkpoint in thousandths of AUC for PD and R² for LGD. Filled circles show "
+        "credit continued pretraining (E1), open squares matched non-credit training (E4), both at seed 42. "
+        "Each point averages five paired folds then weights portfolios equally. The band spans the middle 50% "
+        "of E1 table gains. " + extent + "Each doubling extends the same labelled context on fixed test folds. "
+        "Validation labels remain available separately. Capped full pools vary by fold and appear in a table."
+    )
 
 
 #: E6 quantities whose trend against context size the slope test reads.

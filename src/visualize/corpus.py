@@ -176,6 +176,7 @@ def plot_lgd_distributions() -> list[Page]:
                                    share_one=float((values >= 1).mean())))
         ax.set_title(display_name(dataset).removesuffix(" (LGD)"), fontsize=style.ANNOTATION_SIZE)
     for ax in axes[-1]:
+        ax.set_xticks([0, 0.5, 1], ["0", "0.5", "1"])
         ax.set_xlabel("LGD")
     for ax in axes[:, 0]:
         ax.set_ylabel("Fraction of rows")

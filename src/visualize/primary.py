@@ -83,6 +83,16 @@ def effect_ticks(low: float, high: float) -> list[float]:
     for value in [*standard, *outer]:
         if min(abs(float(_position(value) - _position(tick))) for tick in ticks) >= gap:
             ticks.append(value)
+    # The public LGD range can fall almost entirely between the standard ticks.
+    if len(ticks) < 3:
+        for value in (sign * step for step in reversed(steps) for sign in (-1, 1)):
+            if (
+                low <= value <= high
+                and min(abs(float(_position(value) - _position(tick))) for tick in ticks) >= gap
+            ):
+                ticks.append(value)
+            if len(ticks) >= style.CONTINUOUS_TICKS:
+                break
     return sorted(ticks)
 
 
@@ -244,7 +254,7 @@ def primary_forest(
             ax.grid(axis="y", visible=False)
             ax.grid(axis="x", alpha=0.25)
             ax.set_title(f"{TRACK_NAME[track]} · {OUTCOME_TITLES.get(metric, metric)}")
-            ax.set_xlabel("← worse   gain × 10³   better →")
+            ax.set_xlabel("Gain × 10³ (asinh scale)")
     first = axes[0, 0]
     for kind, label in COMPARISON_LABELS.items():
         if kind in drawn:
@@ -282,23 +292,19 @@ def primary_caption(pd_tables: int, lgd_tables: int) -> str:
     if pool == MAIN_POOL:
         scope = "Asterisks mark Holm-adjusted p < 0.05 across the 16 primary comparisons."
     elif pool == PUBLIC_POOL:
-        scope = (
-            "This public-table sensitivity is descriptive and uses the same trained checkpoints "
-            "as the main analysis."
-        )
+        scope = "The public subset is descriptive."
     else:
         scope = (
             f"Coverage is incomplete relative to the planned {MAIN_POOL[0]} PD and "
             f"{MAIN_POOL[1]} LGD tables."
         )
     return (
-        f"Effect of credit continued pretraining (CPT) on {pool[0]} PD and {pool[1]} LGD held-out credit "
-        "tables. Filled circles compare credit CPT (E1) with the original checkpoint. Squares compare it "
-        "with CPT on a matched non-credit corpus (E4) on the same credit tables. Open circles compare "
-        "credit CPT with the original checkpoint on 19 binary and 12 regression non-credit retention "
-        "tables, shown for AUC, Brier score and R² only. Both corpora use one training seed (42). Each table "
-        "contributes the mean of five paired folds with equal weight. Positive values favour credit CPT "
-        "in every panel. Lines are pointwise 95% intervals from a bootstrap over tables and folds. Axes "
-        "show thousandths of the score on an inverse hyperbolic sine scale, and their ranges differ. "
-        + scope
+        f"Effect of credit continued pretraining (CPT) on {pool[0]} PD and {pool[1]} LGD tables held out of CPT. "
+        "Filled circles compare credit CPT (E1) with the original checkpoint. Squares compare E1 with "
+        "matched non-credit CPT (E4) on the same tables. Open circles compare E1 with the original on "
+        "19 binary and 12 regression tasks outside credit. CRPS is omitted there because target units differ. "
+        "Positive values favour E1. Tables have equal weight after averaging five paired folds. Lines show "
+        "pointwise 95% bootstrap intervals over tables and folds at training seed 42. TabPFN v3 uses FP16. "
+        "Axes show thousandths on inverse hyperbolic sine scales with linear width 0.002 in score units. "
+        "Ranges differ. " + scope
     )

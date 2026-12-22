@@ -79,19 +79,25 @@ and range. A tick of 1 represents an improvement of 0.001 in that score. The cen
 figure separates estimation from testing. The intervals are pointwise. Only the
 16 registered comparisons against the original checkpoint enter the Holm correction.
 
-The per-portfolio charts show whether a mean hides opposite responses. Lines there
-span three training seeds. The non-credit comparison uses one training seed, so the
-seed range cannot establish the stability of the difference between corpora. The
+Check the precision comparison before attributing an effect to a model. Each line
+pairs one portfolio under two training policies. The separate seed charts use a
+common axis for all four checkpoints within each task. Their lines span three seeds.
+Only one seed was used for the non-credit control, so the stability of the difference
+between corpora remains open. In the target fitting figure, the last row asks what
+starting from credit CPT adds after fitting to the same target. The
 [training curves](../notebooks/rq1/01_training.ipynb) track progress on fixed splits.
 Use the five-fold outcomes to assess final performance.
 
 [Context curves](../notebooks/rq2/01_context_curves.ipynb) keep the same portfolios
 as labelled context grows. Their bands describe variation between portfolios.
+The separate endpoint table uses each fold’s largest available pool up to the model
+cap. A missing arm prevents a paired mean for that model and task.
 The [source matrices](../notebooks/rq2/02_when_and_why.ipynb) show a different quantity,
-the change on a fixed monitoring split after training on one source. The public-table
-appendix reuses the fitted models and excludes restricted evaluation tables. It adds
-no independent observations. RQ3 needs measured treatment arms alongside their
-controls before it can establish how the training recipe changes transfer.
+the change on a fixed monitoring split after training on one source. The public
+appendix reports the six directed LGD pairs in a table. It reuses the fitted models
+and excludes restricted evaluation tables. It adds no independent observations.
+RQ3 needs measured treatment arms alongside their controls before it can establish
+how the training recipe changes transfer.
 
 Maintain results notebooks and regenerate their appendix versions with
 `python -B -m src.utils.dev run python -m src.utils.appendix_notebooks` before execution.
