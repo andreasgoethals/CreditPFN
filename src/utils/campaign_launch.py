@@ -180,7 +180,7 @@ def _launch(state: dict, key: str, path: Path, env: dict, receipt: Path) -> str:
         raise
 
 
-def submit_experiment0(folder: Path, receipt: Path, only: dict | None = None) -> dict:
+def submit_experiment0(folder: Path, receipt: Path, only: dict | None = None, *, collect=False) -> dict:
     """Every Experiment 0 part, all independent work at once (no running cap).
 
     Pilots train; the two reference pilots are also benchmarked end to end (foundation
@@ -299,9 +299,14 @@ def submit_experiment0(folder: Path, receipt: Path, only: dict | None = None) ->
             after.append(os.environ["SLURM_JOB_ID"])
         state["summary"] = _sbatch(([f"--dependency=afterany:{':'.join(after)}"] if after else [])
                                    + ["scripts/slurm/campaign_cpu.slurm", "summary"], env)
+    except UncertainSubmission as exc:
+        state["uncertain"] = {"pilot": {"error": str(exc), "job_ids": exc.job_ids}}
+        raise
     finally:
         write_json(receipt, state)
         write_json(pilot_gate.directory(root, run) / "jobs.json", state, exclusive=True)
+        if collect:
+            _close_wave("experiment0", state, set(), env)
     print(json.dumps(state, indent=2), flush=True)
     return state
 
@@ -382,15 +387,84 @@ def require_experiment0() -> dict:
     return request
 
 
-def submit_experiment(name: str, *, budget: int = QUEUE_BUDGET, queued=queued_jobs) -> dict:
+def _wave_jobs(state):
+    """Return only real job ids, excluding costs, offsets and earlier collectors."""
+    jobs = set()
+    for submission in state.get("submitted", {}).values():
+        if isinstance(submission, dict):
+            jobs.update(submission["train"])
+            jobs.update(submission.get("evaluation", []))
+        elif submission != "uncertain":
+            jobs.add(submission)
+    for kind in ("classical", "pilots", "benchmark"):
+        for ids in state.get(kind, {}).values():
+            jobs.update(ids)
+    for kind in ("recovery", "capacity", "precision", "evaluation", "scale", "summary"):
+        if state.get(kind):
+            jobs.add(state[kind])
+    for error in state.get("uncertain", {}).values():
+        jobs.update(error.get("job_ids", []))
+    if "matched_context" in state:
+        jobs.update(_wave_jobs(state["matched_context"]))
+    return jobs
+
+
+def _queue_collection(group, jobs, env):
+    """One CPU collection per controller wave, after the last log has closed."""
+    controller = os.environ.get("SLURM_JOB_ID")
+    if not controller or not jobs:
+        return
+    after = sorted({controller, *jobs})
+    if not all(j.isdigit() for j in after):
+        raise ValueError("Invalid collection dependencies")
+    version = f"{group}-{controller}-r{os.environ.get('SLURM_RESTART_COUNT', '0')}"
+    job = _sbatch([f"--dependency=afterany:{':'.join(after)}",
+                   "scripts/slurm/collect_results.slurm", group, version],
+                  {**env, "CREDITPFN_USE_SCRATCH": "0"})
+    print(f"Collection {job} for {version} after {after}", flush=True)
+
+
+def _close_wave(group, state, previous_jobs, env):
+    """Keep receipts for a partial wave without hiding the original submission failure."""
+    failed = sys.exc_info()[0] is not None
+    try:
+        _queue_collection(group, _wave_jobs(state) - previous_jobs, env)
+    except Exception as exc:
+        if not failed:
+            raise
+        print(f"Collection could not be confirmed for {group}: {exc}. Check squeue and collect manually.",
+              file=sys.stderr, flush=True)
+
+
+def submit_experiment(name: str, *, budget: int = QUEUE_BUDGET, queued=queued_jobs,
+                      collect=False) -> dict:
     """Submit one experiment, within the queue budget; resumable by rerunning the same command."""
     from src.utils.paths import require_production_context
     require_production_context()
     release = require_experiment0()
-    identity = release["identity"]
-    from src.utils.design import experiment_folder, load_design
+    from contextlib import nullcontext
+
+    from src.utils.campaign_store import group_lock
+    from src.utils.design import load_design
     design = load_design()
     spec = design["experiments"][name]
+    slug = spec["slug"]
+    # Resolve prerequisites in exactly the same release namespace as the GPU workers.
+    previous = os.environ.get("CREDITPFN_RELEASE_RUN")
+    os.environ["CREDITPFN_RELEASE_RUN"] = release["run"]
+    try:
+        with group_lock(slug, writer=True) if collect else nullcontext():
+            return _submit_current(name, release, spec, design, budget - int(collect), queued, collect)
+    finally:
+        if previous is None:
+            os.environ.pop("CREDITPFN_RELEASE_RUN", None)
+        else:
+            os.environ["CREDITPFN_RELEASE_RUN"] = previous
+
+
+def _submit_current(name, release, spec, design, budget, queued, collect):
+    from src.utils.design import experiment_folder
+    identity = release["identity"]
     slug, kind = spec["slug"], spec.get("kind", "training")
     receipt = _receipt(slug)
     # The launcher's own queue ceiling equals the controller's budget: a lower one would make it
@@ -408,9 +482,10 @@ def submit_experiment(name: str, *, budget: int = QUEUE_BUDGET, queued=queued_jo
         raise RuntimeError(f"Another submission of {name} holds {lock}; if none runs (squeue), delete the lock") from None
     try:
         state = (json.loads(receipt.read_text(encoding="utf-8")) if receipt.exists()
-                 else {"submitted": {}, "experiment0_identity": identity})
-        if state.get("experiment0_identity") != identity:
+                 else {"submitted": {}, "experiment0_identity": identity, "release_run": release["run"]})
+        if state.get("experiment0_identity") != identity or state.get("release_run") != release["run"]:
             raise RuntimeError("Existing campaign submission used different or unverified Experiment 0 evidence")
+        previous_jobs = _wave_jobs(state)
     except BaseException:
         lock.unlink(missing_ok=True)
         raise
@@ -431,7 +506,9 @@ def submit_experiment(name: str, *, budget: int = QUEUE_BUDGET, queued=queued_jo
                     break
                 settings = _training_segments(slug, path, env)
                 out = _launch(state, path.name, path, {**env, **settings, "STAGES": stages(path)}, receipt)
-                state["submitted"][path.name] = dict(train=_job_ids(out), cost=cost)
+                state["submitted"][path.name] = dict(train=_job_ids(out),
+                                                     evaluation=re.findall(r"^(\d+)(?:;[\w-]+)?$", out, re.M),
+                                                     cost=cost)
                 write_json(receipt, state)
             if "matched_context_evaluation" in spec and len(state["submitted"]) == len(configs):
                 # E12: matched-context scoring once every episode-size checkpoint exists; rerun later otherwise.
@@ -452,6 +529,8 @@ def submit_experiment(name: str, *, budget: int = QUEUE_BUDGET, queued=queued_jo
     finally:
         write_json(receipt, state)
         lock.unlink(missing_ok=True)
+        if collect:
+            _close_wave(slug, state, previous_jobs, env)
     print(json.dumps(state, indent=2), flush=True)
     return state
 
@@ -543,7 +622,8 @@ def main(argv=None) -> int:
         selection = json.loads(args.only or "{}")
         if not any(selection.values()):
             raise SystemExit("rerun-experiment0 needs a non-empty selection; an empty one would rerun everything")
-        submit_experiment0(Path(args.target), receipts() / f"submission_rerun_{stamp}.json", only=selection)
+        submit_experiment0(Path(args.target), receipts() / f"submission_rerun_{stamp}.json", only=selection,
+                           collect=bool(os.environ.get("SLURM_JOB_ID")))
     elif args.action == "submit-experiment0":
         from src.utils.pilot_checks import receipts
         from uuid import uuid4
@@ -551,9 +631,9 @@ def main(argv=None) -> int:
         receipt = root / "submission.json"
         if receipt.exists():
             receipt = root / f"submission_full_{uuid4().hex}.json"
-        submit_experiment0(Path(args.target), receipt)
+        submit_experiment0(Path(args.target), receipt, collect=bool(os.environ.get("SLURM_JOB_ID")))
     else:
-        submit_experiment(args.target)
+        submit_experiment(args.target, collect=bool(os.environ.get("SLURM_JOB_ID")))
     return 0
 
 

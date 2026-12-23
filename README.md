@@ -44,11 +44,17 @@ LoRA and DiagScale use L2-SP on their effective weight change.
 
 ## Compute and storage
 
-Training and evaluation run on the VSC Mindwell B200 GPUs in a sealed container. The Git checkout
-and compact logs live on VSC DATA; datasets, checkpoints, predictions and detailed results on the
-GPFS project storage. This revision uses `output/` on both tiers. Earlier releases used
-`output CreditPFN/`. Keep frozen jobs with their original release. A historical pilot pass
-cannot authorize a new checkout.
+Training and evaluation run on VSC Mindwell B200 GPUs in a sealed container.
+The checkout, receipts and logs live on DATA. PROJECT holds datasets, checkpoints
+and detailed results. Each campaign submission queues a CPU collector for the
+experiment once its arrays close. It preserves failed attempts alongside completed
+results in [verified snapshots](documentation/UTILITIES.md). The collector leaves
+the selected notebook version unchanged.
+
+The paused study can be inspected from a snapshot alone. A new campaign starts
+with empty live experiment folders under `output/`, a validated runtime and its
+own Experiment 0 evidence. It never imports historical submissions as finished
+tasks. Existing weights remain separate from each release's new checkpoints.
 
 Before E1, the Experiment 0 controller resolves the full grid, checks each reference benchmark
 against the current weights and input data, and times a full target fine-tuning fold per model

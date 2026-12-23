@@ -15,13 +15,14 @@ import json
 import os
 import re
 import stat
+import time
 import uuid
 import zipfile
 from collections import defaultdict
 from functools import lru_cache
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePosixPath
 
-from src.utils.paths import EXPERIMENTS, outputs_dir
+from src.utils.paths import EXPERIMENTS, outputs_dir, resolve_staging_path
 from src.utils.workspace import reject_links
 
 SCHEMA = "creditpfn.snapshot.v1"
@@ -29,6 +30,7 @@ CHUNK = 1024 * 1024
 INDEX = "_index.json"
 MANIFEST = "snapshot.json"
 NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}")
+DEVICE = re.compile(r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³])", re.I)
 ID_FIELDS = (
     "track",
     "model",
@@ -100,8 +102,8 @@ def _key(name):
         or x.endswith((".", " "))
         or "\\" in x
         or ":" in x
-        or PureWindowsPath(x).is_reserved()
-        or "\x00" in x
+        or DEVICE.fullmatch(x.partition(".")[0].rstrip())
+        or any(c in '<>"|?*' or ord(c) < 32 for c in x)
         or PurePosixPath(x).is_absolute()
         for x in parts
     ):
@@ -118,7 +120,7 @@ def _fail(error):
     raise error
 
 
-def inventory(source):
+def inventory(source, *, group=None, allow_empty=False):
     """Reject missing, linked, case-colliding or unclassified source groups."""
     source = Path(source).absolute()
     reject_links(source)
@@ -126,7 +128,11 @@ def inventory(source):
         raise FileNotFoundError(source)
     result = {}
     seen = set()
+    if group is not None and group not in EXPERIMENTS:
+        raise ValueError(f"Unknown experiment group {group}")
     for folder in sorted(source.iterdir()):
+        if group is not None and folder.name != group:
+            continue
         if folder.name in ("figures", "CAPTIONS.md", "All_Results.md", "studies", "report.json"):
             continue
         reject_links(folder)
@@ -153,7 +159,7 @@ def inventory(source):
                     info.st_mtime_ns,
                     info.st_ctime_ns,
                 )
-    if not result:
+    if not result and group is None and not allow_empty:
         raise ValueError("Empty result tree")
     return result
 
@@ -204,7 +210,7 @@ def _dimensions(key, data):
     return fields
 
 
-def _sources(source, project):
+def _sources(source, project, group=None):
     """Keep immutable source identities and reject even identical overlapping tier names."""
     roots = {"data": Path(source).absolute()}
     if project is not None:
@@ -212,11 +218,13 @@ def _sources(source, project):
     files = {}
     seen = set()
     for tier, base in roots.items():
-        for key, state in inventory(base).items():
+        for key, state in inventory(base, group=group, allow_empty=project is not None).items():
             if key.casefold() in seen:
                 raise ValueError(f"Duplicate record across tiers {key}")
             seen.add(key.casefold())
             files[key] = (base, tier if project is not None else "local", state)
+    if not files:
+        raise ValueError("Empty result tree")
     return files
 
 
@@ -301,26 +309,32 @@ def _index(batch, group, receipt):
     ):
         raise ValueError(f"Missing, extra or duplicate members in {group}")
     for key, record in records.items():
-        if not _key(key).startswith(group + "/") or batch.getinfo(key).file_size != record["size"]:
+        if (
+            not _key(key).startswith(group + "/")
+            or batch.getinfo(key).file_size != record["size"]
+            or record.get("tier") not in ("data", "project", "local")
+        ):
             raise ValueError(f"Bad record {key}")
     return records
 
 
-def verify(root, *, source=None, project=None, known=None, expected=None):
+def verify(root, *, source=None, project=None, known=None, expected=None, group=None):
     """Independent full read. Optionally compare to a live tree and/or external inventory."""
     root = Path(root).absolute()
     manifest = _manifest(root, expected)
     if project is not None and source is None:
         raise ValueError("Supply both DATA and PROJECT sources")
-    current = None if source is None else _sources(source, project)
+    if group is not None and set(manifest["groups"]) != {group}:
+        raise ValueError("Wrong experiment in snapshot")
+    current = None if source is None else _sources(source, project, group)
     checked = {}
-    for group, receipt in manifest["groups"].items():
-        path = root / (group + ".zip")
+    for partition, receipt in manifest["groups"].items():
+        path = root / (partition + ".zip")
         reject_links(path)
         if _file(path) != (receipt["size"], receipt["sha256"]):
-            raise ValueError(f"Partition changed {group}")
+            raise ValueError(f"Partition changed {partition}")
         with zipfile.ZipFile(path) as batch:
-            for k, entry in _index(batch, group, receipt).items():
+            for k, entry in _index(batch, partition, receipt).items():
                 with batch.open(k) as f:
                     actual = _stream(f)
                 if actual != (entry["size"], entry["sha256"]):
@@ -334,15 +348,34 @@ def verify(root, *, source=None, project=None, known=None, expected=None):
                     raise ValueError(f"Recovery differs {k}")
                 checked[k] = actual
     if current is not None and (
-        set(checked) != set(current) or _sources(source, project) != current
+        set(checked) != set(current) or _sources(source, project, group) != current
     ):
         raise ValueError("Source coverage changed")
     if known is not None and set(checked) != set(known):
         raise ValueError("Recovery coverage differs")
+    if _manifest(root, expected) != manifest:
+        raise ValueError("Snapshot changed during verification")
     return manifest
 
 
-def publish(source, destination, study, version, *, project=None, known=None, backup=None):
+def _publish_directory(stage, destination):
+    """Retry transient Windows indexer locks without overwriting a competing release."""
+    for delay in (0.02, 0.05, 0.1, 0.2, 0.4, None):
+        reject_links(destination)
+        if os.path.lexists(destination):
+            raise FileExistsError(destination)
+        try:
+            stage.rename(destination)
+            return
+        except PermissionError as exc:
+            if delay is None or getattr(exc, "winerror", None) not in (5, 32, 33):
+                raise
+            time.sleep(delay)
+
+
+def publish(
+    source, destination, study, version, *, project=None, known=None, backup=None, group=None
+):
     """Single coordinator only. Interrupted stages stay unreferenced for investigation."""
     if not NAME.fullmatch(_key(study)) or not NAME.fullmatch(_key(version)):
         raise ValueError("Use simple study and version identifiers")
@@ -360,9 +393,9 @@ def publish(source, destination, study, version, *, project=None, known=None, ba
         ):
             raise ValueError("Keep live results separate from immutable batches")
     if root.exists():
-        verify(root, source=source, project=project, known=known)
+        verify(root, source=source, project=project, known=known, group=group)
         return root
-    before = _sources(source, project)
+    before = _sources(source, project, group)
     if known is not None and set(before) != set(known):
         raise ValueError("Sources differ from the recovery inventory")
     if backup is not None:
@@ -378,18 +411,18 @@ def publish(source, destination, study, version, *, project=None, known=None, ba
     for k, identity in before.items():
         groups[k.split("/")[0]][k] = identity
     stage = root.parent / (".partial-" + uuid.uuid4().hex) / study / version
-    stage.mkdir(parents=True)
+    stage.mkdir(parents=True, mode=0o700)
     receipts = {
         g: _write_batch(stage / (g + ".zip"), files, known, backup) for g, files in groups.items()
     }
     manifest = dict(schema=SCHEMA, study=study, version=version, groups=receipts)
     (stage / MANIFEST).write_bytes(_encode(manifest))
     verify(stage, known=known)
-    if before != _sources(source, project):
+    if before != _sources(source, project, group):
         raise RuntimeError("Source changed during publication")
     # Same-filesystem directory rename publishes the completed set in one step.
     # A completed competing directory is never overwritten.
-    stage.rename(root)
+    _publish_directory(stage, root)
     stage.parent.rmdir()
     stage.parent.parent.rmdir()
     return root
@@ -426,27 +459,44 @@ def select(root, *, expected=None):
             claim.rmdir()
 
 
-def restore(root, directory, *, expected):
+def restore(root, directory, *, expected, split_tiers=False):
     """Recreate a private working set in a fresh directory, never overlay a live tree."""
     root = Path(root).absolute()
     directory = Path(directory).absolute()
     reject_links(directory)
-    if directory.exists() or directory.is_relative_to(root):
+    if directory.exists() or directory.is_relative_to(root) or ".." in directory.parts:
         raise FileExistsError(directory)
     manifest = verify(root, expected=expected)
     stage = directory.with_name(".restore-" + uuid.uuid4().hex)
-    stage.mkdir(parents=True)
+    stage.mkdir(parents=True, mode=0o700)
+    if split_tiers:
+        for tier in ("data", "project"):
+            (stage / tier / "output").mkdir(parents=True)
     for group, receipt in manifest["groups"].items():
         with zipfile.ZipFile(root / (group + ".zip")) as batch:
             for name, metadata in _index(batch, group, receipt).items():
-                target = stage / name
+                base = stage
+                if split_tiers:
+                    if metadata["tier"] == "local":
+                        raise ValueError("Missing DATA/PROJECT provenance")
+                    base = stage / metadata["tier"] / "output"
+                target = base / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 reject_links(target)
                 with batch.open(name) as src, target.open("xb") as dest:
                     if _stream(src, dest) != (metadata["size"], metadata["sha256"]):
                         raise ValueError(f"Corrupt recovery member {name}")
-    verify(root, expected=expected, source=stage)
-    stage.rename(directory)
+    if split_tiers:
+        verify(
+            root,
+            expected=expected,
+            source=stage / "data/output",
+            project=stage / "project/output",
+            group=next(iter(manifest["groups"])) if len(manifest["groups"]) == 1 else None,
+        )
+    else:
+        verify(root, expected=expected, source=stage)
+    _publish_directory(stage, directory)
 
 
 @lru_cache(maxsize=4)
@@ -505,7 +555,9 @@ class ReportFiles:
             if expected:
                 raise FileNotFoundError(pointer)
             return
-        if not folder.absolute().is_relative_to(base / group):
+        roots = (base, resolve_staging_path("output").absolute())
+        self.source = next((p for p in roots if folder.absolute().is_relative_to(p / group)), None)
+        if self.source is None or ".." in folder.parts or group not in EXPERIMENTS:
             raise ValueError("Selected reports cannot mix output roots")
         reject_links(pointer)
         selection = pointer.read_bytes()
@@ -520,7 +572,7 @@ class ReportFiles:
 
     def _name(self, path):
         # The folder can be in either tier. Reconstruct the group-relative archive key.
-        return _key(path.absolute().relative_to(outputs_dir().absolute()).as_posix())
+        return _key(path.absolute().relative_to(self.source).as_posix())
 
     def files(self, pattern, *, recursive=False):
         if self.index is None:
@@ -579,10 +631,12 @@ def main():
     pack.add_argument("study")
     pack.add_argument("version")
     pack.add_argument("--project", type=Path, help="Closed PROJECT output paired with DATA")
+    pack.add_argument("--group", choices=EXPERIMENTS)
     check = commands.add_parser("verify")
     check.add_argument("root", type=Path)
     check.add_argument("--source", type=Path)
     check.add_argument("--project", type=Path)
+    check.add_argument("--group", choices=EXPERIMENTS)
     check.add_argument("--sha256")
     activate = commands.add_parser("select")
     activate.add_argument("root", type=Path)
@@ -591,17 +645,33 @@ def main():
     recover.add_argument("root", type=Path)
     recover.add_argument("directory", type=Path)
     recover.add_argument("--sha256", required=True)
+    recover.add_argument(
+        "--split-tiers",
+        action="store_true",
+        help="Restore data/output and project/output separately",
+    )
     args = parser.parse_args()
     if args.action == "publish":
         root = publish(
-            args.source, args.destination, args.study, args.version, project=args.project
+            args.source,
+            args.destination,
+            args.study,
+            args.version,
+            project=args.project,
+            group=args.group,
         )
     else:
         root = args.root
         if args.action == "verify":
-            verify(root, source=args.source, project=args.project, expected=args.sha256)
+            verify(
+                root,
+                source=args.source,
+                project=args.project,
+                expected=args.sha256,
+                group=args.group,
+            )
         elif args.action == "restore":
-            restore(root, args.directory, expected=args.sha256)
+            restore(root, args.directory, expected=args.sha256, split_tiers=args.split_tiers)
         else:
             select(root, expected=args.sha256)
     print(root, _file(root / MANIFEST)[1])

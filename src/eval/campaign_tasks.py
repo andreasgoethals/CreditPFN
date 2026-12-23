@@ -409,8 +409,9 @@ def main(argv=None) -> int:
         return 0
     if args.task is None:
         parser.error("run needs --task")
+    from src.utils.campaign_store import finish
     run(args.kind, args.task)
-    return 0
+    return finish(0, group=SLUGS[args.kind])
 
 
 if __name__ == "__main__":

@@ -1052,10 +1052,11 @@ if __name__ == "__main__":
             raise SystemExit(0)
         print(model_family(grid[args.trial_family][0]))
         raise SystemExit(0)
-    raise SystemExit(run(
+    from src.utils.campaign_store import finish
+    raise SystemExit(finish(run(
         cfg=apply_split_index(load_train_config(overrides, args.config), args.split_index),
         single=args.single,
         trial_index=args.trial_index,
         overrides=overrides,
         log_path=args.log_path,
-    ))
+    )))

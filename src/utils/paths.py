@@ -492,6 +492,17 @@ def resolve_output_path(p: str | os.PathLike) -> Path:
 def _output_alias(p: str | os.PathLike) -> Path:
     """Relative `output/<sub>` config paths land in the active experiment's folder."""
     path = Path(p)
+    if (path.parts[:2] == ("checkpoints", "trained") and len(path.parts) >= 3
+            and path.parts[2] in CAMPAIGN2_GROUPS and os.environ.get("CREDITPFN_RELEASE_RUN")):
+        release = os.environ["CREDITPFN_RELEASE_RUN"]
+        if not re.fullmatch("[0-9a-f]{32}", release):
+            raise ValueError("Invalid campaign release")
+        # A revalidated campaign can have identical file names and different trial identities.
+        if path.parts[3:4] == ("releases",):
+            if path.parts[4:5] != (release,):
+                raise ValueError("Checkpoint belongs to another campaign release")
+            return path
+        return Path(*path.parts[:3], "releases", release, *path.parts[3:])
     if path.parts[:3] == ("checkpoints", "trained", "experiment0") and path.parts[3:4] != ("evidence",):
         return Path("checkpoints/trained") / _experiment_scope("experiment0") / Path(*path.parts[3:])
     # Accept legacy config strings without consulting a second result tree.

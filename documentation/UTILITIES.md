@@ -2,6 +2,59 @@
 
 Return to [reproduction](README.md).
 
+## What an experiment produces
+
+The E0–E12 controllers submit one CPU collector per new wave, after the controller
+and its arrays or pilot summary finish. Slurm's `afterany` includes failed and
+cancelled attempts. Each version contains the experiment's cumulative records
+at collection time. It can be incomplete. Judge scientific success from the
+trial receipts, evaluation coverage and pilot checks.
+
+Workers retain independent files in `output/<experiment>/` for retries. Each
+worker holds a shared lock while writing. The collector requires exclusive access,
+verifies both tiers and publishes a new immutable directory under PROJECT
+`output/studies/cpt2/`. Direct local training and evaluation commands collect
+their group when they return. The collector never deletes inputs or changes
+`report.json`. Use a separate closed collection for analysis across experiments.
+
+If a controller stopped before scheduling collection, a collector failed or a
+later wave was writing, check the submission ledger against the scheduler and
+wait for writers to close. Collect the group from the same configured roots in
+a CPU allocation. This command spends no GPU time and submits no jobs.
+
+```sh
+python -m src.utils.campaign_store collect update_size_anchoring --version reviewed-wave
+```
+
+## Read a paused study
+
+Supply the historical two-tier version directory and its independently recorded
+SHA-256. The first command checks the whole snapshot before linking E8's ledger
+to its pilot decision. It counts submitted configurations and successful training
+rows separately, checks their training traces and reports evaluation file coverage.
+It reads neither the previous checkout nor the models. The second command is
+optional and needs a new, empty destination path that does not yet exist.
+
+```sh
+python -m src.utils.campaign_store history VERSION_DIR --sha256 DIGEST
+python -m src.utils.result_store restore VERSION_DIR FRESH_DIRECTORY --sha256 DIGEST --split-tiers
+```
+
+The restored paths are `data/output/` and `project/output/`. The original bytes
+include their historical paths and identifiers. Keep this recovery tree separate
+from current work. A snapshot contains no model weights. Retain the checkpoint
+pairs, input data, original source revision and runtime for exact historical replay.
+
+Start a new release with empty working groups. Run runtime validation and
+Experiment 0 before submitting new work. The release ID scopes new CPT weights
+under `checkpoints/trained/<experiment>/releases/<run>/`. Existing submissions
+from another run fail closed. For the interrupted E8, reissue the grid under
+the accepted release, including the three earlier training tasks. Keep the
+earlier outcomes as historical evidence only. A later submission within the
+same release continues its queue ledger. Check any cancelled arrays separately.
+
+## Publish a closed collection
+
 Live workers need independent trial files for resume, audits and failed-fit diagnostics.
 Freeze writers first. Inventory the complete collection, preserve its original receipts
 and make a tested independent backup. Create a separate version for each study, source

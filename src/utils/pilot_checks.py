@@ -819,4 +819,5 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    from src.utils.campaign_store import finish
+    raise SystemExit(finish(main(), group="experiment0"))

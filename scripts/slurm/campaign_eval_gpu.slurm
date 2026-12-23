@@ -15,7 +15,7 @@
 #SBATCH --error=/dev/null
 #SBATCH --export=ALL
 set -euo pipefail
-# The checkout that submitted the job (a second DATA checkout runs its own code).
+# Always use the submitting checkout.
 cd "${SLURM_SUBMIT_DIR:?}"
 test -f scripts/slurm/run_experiment.sh || { echo "Submit from the CreditPFN repository root, not $PWD" >&2; exit 2; }
 kind="${1:?context, finetune or episode_context}"
@@ -31,5 +31,9 @@ export CREDITPFN_USE_SCRATCH=1 CREDITPFN_REQUIRE_STAGING=1 PYTHONUNBUFFERED=1
 unset CREDITPFN_CONFIG
 source scripts/slurm/_job_log.sh
 start_job_log "campaign_${kind}_${task}"
+[[ "${CREDITPFN_RELEASE_RUN:-}" =~ ^[0-9a-f]{32}$ ]] || {
+    echo "Missing release. Use campaign_cpu.slurm submit for the current Experiment 0 decision." >&2
+    exit 2
+}
 source scripts/slurm/_activate_env.sh
 python -m src.eval.campaign_tasks run "$kind" --task "$task"

@@ -677,7 +677,8 @@ if __name__ == "__main__":
         else:
             print(n_units)
         raise SystemExit(0)
-    raise SystemExit(run(
+    from src.utils.campaign_store import finish
+    raise SystemExit(finish(run(
         eval_overrides=eval_overrides,
         train_overrides=train_overrides,
         log_path=args.log_path,
@@ -688,4 +689,4 @@ if __name__ == "__main__":
         rerun=args.rerun,
         config=args.config,
         split_index=args.split_index,
-    ))
+    )))

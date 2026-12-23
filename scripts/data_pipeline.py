@@ -268,8 +268,9 @@ def _parse_args() -> argparse.Namespace:
 
 if __name__ == "__main__":
     args = _parse_args()
-    raise SystemExit(run(
+    from src.utils.campaign_store import finish
+    raise SystemExit(finish(run(
         fresh=args.fresh,
         datasets=args.datasets,
         log_path=args.log_path,
-    ))
+    )))

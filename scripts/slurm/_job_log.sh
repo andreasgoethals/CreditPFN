@@ -17,6 +17,16 @@ start_job_log() {
         *) echo "Invalid output group: $group" >&2; return 2 ;;
     esac
     local scope="$group"
+    # Keep one shared lock for the lifetime of the worker, including its EXIT log.
+    # Git Bash only runs wrapper tests. Linux cluster jobs must acquire the lock.
+    case "$task:$OSTYPE" in
+        collect:*) scope="studies/.collect" ;;
+        *:msys*|*:cygwin*) ;;
+        *)
+            mkdir -p "${CREDITPFN_OUTPUT_ROOT}/output/studies/.locks" || return
+            exec 8<>"${CREDITPFN_OUTPUT_ROOT}/output/studies/.locks/${group}.lock" || return
+            flock -s 8 || return ;;
+    esac
     mkdir -p "${CREDITPFN_OUTPUT_ROOT}/output/${scope}/logs"
     LOG="${CREDITPFN_OUTPUT_ROOT}/output/${scope}/logs/${task}_${SLURM_JOB_ID:?}_r${SLURM_RESTART_COUNT:-0}.log"
     export CREDITPFN_ACTIVE_LOG="$LOG"
