@@ -7,9 +7,19 @@ Tests use synthetic fixtures. A fresh clone alone cannot reproduce the empirical
 
 ## Windows CPU comparator
 
-Install Git, uv and CPython 3.13.11. Use a shell in the checkout root. The launcher
-uses the checkout's name under `~/Project Work/` and checks its `.project-root` marker.
-Set `PROJECT_WORK_DIR` to an independent absolute location if the name is already in use.
+Install Git, uv and CPython 3.13.11. Run the launcher from the checkout root.
+Register the main checkout first. Its default work directory is
+`~/Project Work/CreditPFN/`. For a custom location set `PROJECT_WORK_DIR` before
+first use. Each `.project-root` identifies the checkout that owns that directory.
+
+A linked worktree, a build checkout in the registered project or a second
+clone with the same Git origin uses `checkouts/<id>/` within the main workspace.
+The ID is the first 12 hex digits of SHA-256 of the normalized absolute path.
+Run `paths` before `sync` and check ownership if the workstation wrapper disagrees.
+Unset an inherited main workspace override in the secondary shell. Rebuild the
+environment there from its lock. Keep interpreters, tests and model caches
+separate. Only uv's package cache is shared.
+
 The VS Code default targets the Windows checkout named `CreditPFN`. For another
 checkout name, a custom work directory or a previously selected interpreter,
 use **Python: Select Interpreter** and choose `Scripts/python.exe` inside the
