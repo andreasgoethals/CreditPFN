@@ -10,7 +10,12 @@ Tests use synthetic fixtures. A fresh clone alone cannot reproduce the empirical
 Install Git, uv and CPython 3.13.11. Use a shell in the checkout root. The launcher
 uses the checkout's name under `~/Project Work/` and checks its `.project-root` marker.
 Set `PROJECT_WORK_DIR` to an independent absolute location if the name is already in use.
-Select its `.venv/Scripts/python.exe` in the editor and restart the notebook kernel.
+The VS Code default targets the Windows checkout named `CreditPFN`. For another
+checkout name, a custom work directory or a previously selected interpreter,
+use **Python: Select Interpreter** and choose `Scripts/python.exe` inside the
+`UV_PROJECT_ENVIRONMENT` printed by `paths`. Select the same notebook kernel.
+Check the Python output channel after test discovery. A system interpreter without
+the locked packages can fail during collection before any test has run.
 
 ```powershell
 python -B -m src.utils.dev paths

@@ -9,10 +9,15 @@
   "python.analysis.extraPaths": ["."],
   "python.analysis.typeCheckingMode": "basic",
 
-  // Tests are discovered from tests/, which is where pyproject.toml points pytest too.
+  // The Python Environments extension resolves userHome here. A basename placeholder
+  // silently selects system Python. Use the launcher-reported interpreter for other clones.
+  "python.defaultInterpreterPath": "${userHome}/Project Work/CreditPFN/.venv/Scripts/python.exe",
+  "python.terminal.activateEnvironment": true,
+
+  // Editor discovery bypasses the project's external pytest cache routing.
   "python.testing.pytestEnabled": true,
   "python.testing.unittestEnabled": false,
-  "python.testing.pytestArgs": ["tests"],
+  "python.testing.pytestArgs": ["-p", "no:cacheprovider", "tests"],
 
   // Use the repository's Python formatter for interactive edits.
   "[python]": {
@@ -72,9 +77,6 @@
   // objects — invalid JSONC, so VS Code silently ignored everything after the first.
   // Nothing below follows from the repository layout; change it freely.
   // ----------------------------------------------------------------------------------
-  "python.defaultInterpreterPath": "${env:USERPROFILE}/Project Work/${workspaceFolderBasename}/.venv/Scripts/python.exe",
-  "python.terminal.activateEnvironment": true,
-
   "workbench.colorTheme": "Bluloco Light",
   "workbench.iconTheme": "material-icon-theme",
 
