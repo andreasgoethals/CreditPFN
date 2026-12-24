@@ -168,17 +168,27 @@ def test_restore_needs_external_digest_and_empty_destination(saved):
         store.restore(root, fresh, expected=digest)
 
 
-def test_consumer_replays_exact_metrics_manifest_and_failed_fold(tmp_path, monkeypatch):
+@pytest.mark.parametrize("split_tiers", [False, True], ids=["local", "vsc"])
+def test_consumer_replays_exact_metrics_manifest_and_failed_fold(
+    tmp_path, monkeypatch, bare_storage_env, split_tiers
+):
     import pandas as pd
 
     from src.utils import paths
     from src.visualize import campaign2
 
-    monkeypatch.setenv("CREDITPFN_OUTPUT_ROOT", str(tmp_path))
-    for var in paths.STAGING_ENV_VARS:
-        monkeypatch.delenv(var, raising=False)
+    # Clearing just the staging overrides on a compute node selects the real
+    # PROJECT default. Isolate both roots before writing any synthetic output.
+    data = tmp_path / "data" / "CreditPFN"
+    project = tmp_path / "project" / "CreditPFN" if split_tiers else data
+    monkeypatch.setenv(paths.OUTPUT_ROOT_ENV, str(data))
+    if split_tiers:
+        monkeypatch.setenv("VSC_DATA", str(data.parent))
+        monkeypatch.setenv("CREDITPFN_PROJECT_ROOT", str(project))
     base = paths.outputs_dir()
     folder = paths.results_dir("PD", experiment="reference") / "m"
+    assert base == data / "output"
+    assert folder == project / "output/reference/results/PD/m"
     folder.mkdir(parents=True)
     file = folder / "test_20261222_120000.csv"
     file.write_bytes(
@@ -201,7 +211,13 @@ def test_consumer_replays_exact_metrics_manifest_and_failed_fold(tmp_path, monke
     (pilot / "runs" / run / "summary.json").write_text(json.dumps({"run": run, "passed": False}))
     before = campaign2._read_results_frames("reference", "pd")
     assert before.fold_idx.tolist() == [0]
-    snapshot = store.publish(base, base / "studies", "cpt2", "published")
+    snapshot = store.publish(
+        base,
+        base / "studies",
+        "cpt2",
+        "published",
+        project=project / "output" if split_tiers else None,
+    )
     store.select(snapshot)
     file.write_bytes(b"partial")
     (pilot / "active.json").write_text("{}")
