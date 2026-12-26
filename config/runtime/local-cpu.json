@@ -97,7 +97,7 @@
     "notebook": "7.5.6",
     "notebook-shim": "0.2.4",
     "numpy": "2.4.6",
-    "nvidia-ml-py": "13.620.70",
+    "nvidia-ml-py": "13.595.45",
     "omegaconf": "2.3.0",
     "optuna": "4.8.0",
     "packaging": "25.0",
@@ -188,7 +188,7 @@
   "python": "3.13.11",
   "sha256": {
     "env20261029f.pip-lock.txt": "85859b3813c1826d4845f0afe407ea42b63d2050f59c3187ae825778568ff77b",
-    "local-cpu.txt": "bf81ce824785ca2d68fdbce068daaf8c38ae3586d7b986d45a81907b53c8edc4",
+    "local-cpu.txt": "145fbd694f019992b53f80027abc6554efe4ccdbe2211ed35f28c0f26723033b",
     "requirements": "005ceb6eb521f5054148e571dee3dda33a6285798059f76f22e2502a0f37ee01"
   }
 }

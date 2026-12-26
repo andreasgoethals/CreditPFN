@@ -28,23 +28,40 @@ Check the Python output channel after test discovery. A system interpreter witho
 the locked packages can fail during collection before any test has run.
 
 ```powershell
-python -B -m src.utils.dev paths
-python -B -m src.utils.dev sync --extra dev
+python -B -m src.workstation paths
+python -B -m src.workstation sync
+python -B -m src.workstation verify
 python -B -m src.utils.dev tree
-python -B -m src.utils.dev check
+python -B -m src.utils.dev run python -m pytest -q maintenance/test_workstation.py tests/test_dev.py tests/test_environment_parity.py
 ```
 
 This study uses a platform lock. [local-cpu.txt](../config/runtime/local-cpu.txt)
 includes the CPU wheel, exact Git revisions, development and notebook dependencies.
 [local-cpu.json](../config/runtime/local-cpu.json) binds the pins to the project dependencies
 and the [Linux runtime lock](../config/runtime/env20261029f.pip-lock.txt).
-A new solve would change the historical comparator. All commands except paths and explicit
-lock creation refuse a missing or stale lock. Sync creates a missing environment with copies.
-It checks an existing environment without repairing it. Keep a working comparator until
-a fresh reconstruction passes the numerical checks. After deliberately reviewing changes
-to all three inputs, reseal with `python -B -m src.utils.dev lock --python 3.13.11`.
-Inspect both diffs and repeat the parity and report checks. This does not rebuild or
-validate a Linux GPU runtime.
+The [Windows check](../src/workstation.py) uses the existing development
+launcher for installation. It compares the shared requirements with the sealed
+pip inventory, including the NVML client, both Git sources and their revisions.
+Windows uses the CPU build of PyTorch 2.12.0. It omits Linux accelerator
+wheels, Triton and a Conda placeholder, and adds the packages needed to run
+the notebooks and tests on Windows. The accepted comparator has 183 packages.
+Run the source from the checkout root. An editable install or a seeded copy
+of pip adds unpinned packages and fails the exact inventory check.
+
+`sync` creates a missing environment. Both `sync` and `verify` refuse to
+repair an existing environment. Use `verify` for routine checks. If it reports
+drift, preserve the current environment and test a fresh checkout with its own
+registered work directory. Compare scientific versions and numerical results
+before retiring the old environment. The maintenance tests above are independent
+of the cluster pilot protocol. Run the study suite with
+`python -B -m src.utils.dev run python -m pytest -q`.
+
+For intentional dependency updates, review the project requirements and both
+platform inventories before resealing with
+`python -B -m src.utils.dev lock --python 3.13.11`. Inspect the diff, repeat
+the clean installation and check affected reports. A new dependency solve
+could change the historical comparator. GPU acceptance requires the separate
+Linux runtime and its cluster checks.
 
 ## Evidence and reports
 

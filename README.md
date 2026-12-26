@@ -70,7 +70,8 @@ Follow the [reproduction guide](documentation/README.md) for the Windows CPU env
 From the checkout root in PowerShell, check the pinned dependencies and run the tests.
 
 ```powershell
-python -B -m src.utils.dev sync --extra dev
+python -B -m src.workstation paths
+python -B -m src.workstation sync
 python -B -m src.utils.dev run python -m pytest -q
 ```
 

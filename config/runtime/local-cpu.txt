@@ -83,6 +83,7 @@ networkx===3.6.1
 notebook===7.5.6
 notebook-shim===0.2.4
 numpy===2.4.6
+nvidia-ml-py===13.595.45
 omegaconf===2.3.0
 optuna===4.8.0
 pandas===2.3.3
@@ -180,7 +181,6 @@ category-encoders===2.13.0
 cffi===2.1.1
 delu===0.0.26
 distro===1.9.0
-nvidia-ml-py===13.620.70
 pycparser===3.12
 pywinpty===3.1.2
 qhoptim===1.1.0
