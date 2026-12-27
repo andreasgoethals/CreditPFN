@@ -1,96 +1,176 @@
-"""Owned, disposable library caches; datasets and recovery state are never stored here."""
+"""Allocate disposable caches on scratch and check them inside the actual interpreter.
+
+This module runs with the system Python and inside TykkY before the first GPU import.
+Keep it standard-library only. Inputs, pretrained weights and restart state live elsewhere.
+"""
+
 from __future__ import annotations
 
 import argparse
 import getpass
 import json
 import os
-import re
 import shutil
+import sys
+import tempfile
 from pathlib import Path
 
-MARKER = '.creditpfn-job-cache.json'
+MARKER = ".creditpfn-job-cache.json"
+NATIVE = {"mindwell": "VSC_SCRATCH_GPFS1", "wice": "VSC_SCRATCH_LUSTRE1"}
+# One contract for the host, container injection and verification inside the wrapper.
+CACHES = {
+    "CREDITPFN_OWNED_CACHE": "",
+    "XDG_CACHE_HOME": "",
+    "CUDA_CACHE_PATH": "nv",
+    "TRITON_HOME": "triton-home",
+    "TRITON_CACHE_DIR": "triton",
+    "TORCH_HOME": "torch",
+    "TORCH_EXTENSIONS_DIR": "extensions",
+    "TORCHINDUCTOR_CACHE_DIR": "inductor",
+    "PYTORCH_KERNEL_CACHE_PATH": "torch-kernels",
+    "NUMBA_CACHE_DIR": "numba",
+    "HF_HOME": "huggingface",
+    "HF_HUB_CACHE": "huggingface/hub",
+    "HF_DATASETS_CACHE": "huggingface/datasets",
+    "MPLCONFIGDIR": "matplotlib",
+    "PIP_CACHE_DIR": "pip",
+    "WANDB_DIR": "wandb",
+}
 
 
 def identity():
-    job = os.environ.get('SLURM_JOB_ID', '')
-    restart = os.environ.get('SLURM_RESTART_COUNT', '0')
-    cluster = os.environ.get('SLURM_CLUSTER_NAME', '')
-    if not job.isdigit() or not restart.isdigit() or cluster not in ('mindwell', 'wice'):
-        raise ValueError('Cache ownership requires a known Slurm job/cluster')
+    job = os.environ.get("SLURM_JOB_ID", "")
+    restart = os.environ.get("SLURM_RESTART_COUNT", "0")
+    cluster = os.environ.get("SLURM_CLUSTER_NAME", "")
+    if not job.isdigit() or not restart.isdigit() or cluster not in NATIVE:
+        raise ValueError("Cache ownership requires a known Slurm job/cluster")
     return dict(schema=1, job=job, restart=restart, cluster=cluster, user=getpass.getuser())
 
 
+def _protected(path):
+    protected = ("HOME", "VSC_HOME", "VSC_DATA", "VSC_PROJECT_ROOT", "CREDITPFN_PROJECT_ROOT")
+    return any(
+        path.is_relative_to(Path(os.environ[k]).resolve()) for k in protected if os.environ.get(k)
+    )
+
+
+def _bindable(path):
+    return not any(c in str(path) for c in ",\r\n") and (os.name != "posix" or ":" not in str(path))
+
+
 def allowed_roots():
-    return [Path(os.environ[k]).resolve() for k in
-            ('VSC_SCRATCH_NODE', 'VSC_SCRATCH_GPFS1', 'VSC_SCRATCH_LUSTRE1') if os.environ.get(k)]
+    native = NATIVE[identity()["cluster"]]
+    for key in ("VSC_SCRATCH_NODE", native):
+        candidate = Path(os.environ.get(key, ""))
+        if not candidate.is_absolute():
+            continue
+        try:
+            root = candidate.resolve(strict=True)
+            if not root.is_dir() or root == root.parent:
+                continue
+        except (OSError, RuntimeError):
+            continue
+        if _bindable(root) and not _protected(root):
+            yield root
 
 
 def guard(path):
     path = Path(path)
-    if path.is_symlink() or not any(path.resolve().is_relative_to(p) and path.resolve() != p
-                                    for p in allowed_roots()):
-        raise ValueError('Disposable cache must be strictly inside approved scratch')
-    # Reject links in intermediate components too; never redirect owned cleanup.
-    for parent in (path, *path.parents):
-        if parent.is_symlink():
-            raise ValueError('Linked cache path is unsafe')
-    return path.resolve()
+    if (
+        not path.is_absolute()
+        or path != path.resolve()
+        or _protected(path)
+        or not _bindable(path)
+        or not any(path != root and path.is_relative_to(root) for root in allowed_roots())
+    ):
+        raise ValueError("Disposable cache must be strictly inside approved scratch without links")
+    return path
+
+
+def _owner(path):
+    marker = path / MARKER
+    if marker.is_symlink() or not marker.is_file() or json.loads(marker.read_text()) != identity():
+        raise ValueError("Refusing cache access without exact job ownership")
+
+
+def _private(path):
+    if path.resolve(strict=True) != path or not path.is_dir():
+        raise ValueError("Cache is linked or inaccessible")
+    if os.name == "posix" and (path.stat().st_uid != os.getuid() or path.stat().st_mode & 0o077):
+        raise ValueError("Expected a private cache owned by this user")
 
 
 def create():
     record = identity()
-    user = record['user']
-    if not re.fullmatch(r'[A-Za-z0-9_.-]+', user):
-        raise ValueError('Invalid cache owner')
-    override = os.environ.get('CREDITPFN_CACHE_ROOT')
-    native = 'VSC_SCRATCH_GPFS1' if record['cluster'] == 'mindwell' else 'VSC_SCRATCH_LUSTRE1'
-    candidates = ([Path(override)] if override else [Path(os.environ[k]) / 'CreditPFN' / 'job_cache' /
-        user / (record['job'] + '-r' + record['restart']) for k in ('VSC_SCRATCH_NODE', native) if os.environ.get(k)])
-    for path in candidates:
-        path = guard(path)
+    override = os.environ.get("CREDITPFN_CACHE_ROOT")
+    if override:
+        # Never adopt a pre-existing, unmarked tree, even if it is empty.
+        path = guard(override)
+        _owner(path)
+        _private(path)
+        return path
+    prefix = f"creditpfn-cache-{record['job']}-r{record['restart']}-"
+    for root in allowed_roots():
+        path = None
         try:
-            path.mkdir(parents=True, exist_ok=True)
-            marker = path / MARKER
-            if marker.exists():
-                if marker.is_symlink() or json.loads(marker.read_text()) != record:
-                    raise ValueError('Cache belongs to another job or restart')
-            else:
-                if any(path.iterdir()):
-                    raise ValueError('Refusing to claim a populated cache directory')
-                with marker.open('x', encoding='utf-8') as stream:
-                    json.dump(record, stream)
+            path = Path(tempfile.mkdtemp(prefix=prefix, dir=root))
+            _private(path)
+            with (path / MARKER).open("x", encoding="utf-8") as stream:
+                json.dump(record, stream)
+            for relative in set(CACHES.values()) | {"image-cache", "image-tmp"}:
+                (path / relative).mkdir(parents=True, exist_ok=True, mode=0o700)
             return path
-        except PermissionError:
-            if override or path == candidates[-1].resolve():
-                raise
-            print('Node-local cache unavailable; using owned native-scratch fallback', file=__import__('sys').stderr)
-    raise RuntimeError('No writable job cache location')
+        except OSError as exc:
+            if path is not None:
+                # Only this invocation's freshly created directory can be incomplete.
+                shutil.rmtree(path, ignore_errors=True)
+            print(f"Scratch cache unavailable at {root}: {exc}", file=sys.stderr)
+    raise RuntimeError("No writable job cache location on node-local or native scratch")
+
+
+def routes(path):
+    _owner(guard(path))
+    _private(path)
+    for name, relative in CACHES.items():
+        print(f"{name}={(path / relative).as_posix()}")
+
+
+def verify(path):
+    """Use the host-supplied path, never a container's idea of the desired settings."""
+    _private(path)
+    marker = path / MARKER
+    if not marker.is_file() or marker.is_symlink():
+        raise ValueError("Host job cache marker missing inside runtime")
+    for name, relative in CACHES.items():
+        expected = path / relative
+        if os.environ.get(name) != expected.as_posix() or expected.resolve(strict=True) != expected:
+            raise ValueError(f"{name} did not survive activation at {expected}")
+        with tempfile.TemporaryFile(dir=expected):
+            pass
+    print(f"Verified private caches before GPU imports: {path}", flush=True)
 
 
 def clean(path):
     path = guard(path)
     if not path.exists():
         return
-    marker = path / MARKER
-    if marker.is_symlink() or json.loads(marker.read_text()) != identity():
-        raise ValueError('Refusing cleanup without exact job ownership')
+    _owner(path)
     shutil.rmtree(path)
-    print('Removed disposable job cache:', path, flush=True)
+    print("Removed disposable job cache:", path, flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('create', 'clean'))
-    parser.add_argument('path', nargs='?', type=Path)
+    parser.add_argument("action", choices=("create", "routes", "verify", "clean"))
+    parser.add_argument("path", nargs="?", type=Path)
     args = parser.parse_args()
-    if args.action == 'create':
-        print(create())
+    if args.action == "create":
+        print(create().as_posix())
+    elif args.path is None:
+        parser.error(f"{args.action} requires the exact owned path")
     else:
-        if args.path is None:
-            parser.error('clean requires the exact owned path')
-        clean(args.path)
+        {"routes": routes, "verify": verify, "clean": clean}[args.action](args.path)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

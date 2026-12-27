@@ -17,7 +17,11 @@ def test_nonexec_wrapper_preserves_native_checkpoint_exit(tmp_path, warning):
         pytest.skip("Bash required")
     wrapper = tmp_path / "nonexec wrapper.sh"
     native = tmp_path / "native trainer.sh"
-    wrapper.write_text('bash "$1"\n', encoding="utf-8")
+    wrapper.write_text('''set -eu
+[[ "$SINGULARITYENV_CREDITPFN_STOP_REQUEST_FILE" == "$CREDITPFN_STOP_REQUEST_FILE" ]]
+unset CREDITPFN_STOP_REQUEST_FILE
+CREDITPFN_STOP_REQUEST_FILE="$APPTAINERENV_CREDITPFN_STOP_REQUEST_FILE" bash "$1"
+''', encoding="utf-8", newline="\n")
     native.write_text('''touch "$READY"
 for ((i=0; i<80; i++)); do
     if [[ -n "${CREDITPFN_STOP_REQUEST_FILE:-}" && -f "$CREDITPFN_STOP_REQUEST_FILE" ]]; then

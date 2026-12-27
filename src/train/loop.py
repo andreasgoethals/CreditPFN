@@ -2307,7 +2307,8 @@ def train_one_config(
     use_ensemble_eval = epoch_eval_ne > 1 or family == "tabicl"
     import tempfile
     snapshot_dir = tempfile.TemporaryDirectory(prefix="creditpfn-monitor-",
-        dir=os.environ.get("VSC_SCRATCH_NODE") or None) if use_ensemble_eval else None
+        dir=os.environ.get("CREDITPFN_OWNED_CACHE") or os.environ.get("VSC_SCRATCH_NODE") or None
+    ) if use_ensemble_eval else None
     snapshot_path = Path(snapshot_dir.name) / save_path.name if snapshot_dir else None
     # (test_metric, train_metric) pairs from epochs where the monitor RAN —
     # the divergence detector's metric window must only look at these, else

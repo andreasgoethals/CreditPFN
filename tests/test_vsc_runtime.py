@@ -125,6 +125,8 @@ def test_job_setup_replaces_inherited_threads_and_uses_cluster_local_inputs(tmp_
     hook.parent.mkdir(parents=True)
     python = fake / "bin/python"
     python.write_text('''#!/usr/bin/env bash
+if [[ "$1" == -IBS ]]; then exec "$CREDITPFN_SYSTEM_PYTHON" "$@"; fi
+[[ "$CUDA_CACHE_PATH" == "$CREDITPFN_OWNED_CACHE/nv" && "$TRITON_CACHE_DIR" == "$CREDITPFN_OWNED_CACHE/triton" ]] || exit 74
 if [[ "$*" == *--resolve* ]]; then echo "${@: -1}"; fi
 ''', encoding="utf-8", newline="\n")
     python.chmod(0o755)
@@ -138,7 +140,9 @@ printf '%s\\n' "$OMP_NUM_THREADS" "$MKL_NUM_THREADS" "$OPENBLAS_NUM_THREADS" "$C
 '''
     env = dict(os.environ, FAKE_PREFIX=fake.as_posix(), CONDA_EXE="", VIRTUAL_ENV="",
         CREDITPFN_LEGACY_RUNTIME_COMPARISON="1", CREDITPFN_RUNTIME_VERSION="",
-        VSC_DATA=tmp_path.as_posix(), CREDITPFN_CACHE_ROOT=(tmp_path / "cache").as_posix(),
+        VSC_DATA=(tmp_path / "data").as_posix(), CREDITPFN_CACHE_ROOT="", SLURM_JOB_ID="123",
+        VSC_SCRATCH_NODE=tmp_path.as_posix(), CREDITPFN_SYSTEM_PYTHON=sys.executable,
+        HOME=(tmp_path / "home").as_posix(),
         CREDITPFN_USE_SCRATCH="1", SLURM_CPUS_PER_TASK="2", SLURM_CLUSTER_NAME=cluster,
         OMP_NUM_THREADS="96", MKL_NUM_THREADS="96", OPENBLAS_NUM_THREADS="96",
         VSC_SCRATCH_GPFS1=(tmp_path / "gpfs").as_posix(),
@@ -146,13 +150,14 @@ printf '%s\\n' "$OMP_NUM_THREADS" "$MKL_NUM_THREADS" "$OPENBLAS_NUM_THREADS" "$C
     # The activator finds conda on PATH and requests its hook. Return the hook
     # from the fake function, while subsequent activation sets the fake prefix.
     hook.write_text('''conda() {
-    if [[ "$*" == 'shell.bash hook' ]]; then echo 'conda() { export CONDA_PREFIX="$FAKE_PREFIX"; }';
+    if [[ "$*" == 'shell.bash hook' ]]; then echo 'conda() { export CONDA_PREFIX="$FAKE_PREFIX" CUDA_CACHE_PATH="$HOME" TRITON_CACHE_DIR="$HOME"; }';
     else export CONDA_PREFIX="$FAKE_PREFIX"; fi
 }
 ''', encoding="utf-8", newline="\n")
     result = subprocess.run([bash, "--noprofile", "--norc", "-c", script, "test",
         activator.as_posix(), hook.as_posix()], env=env, capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stderr
+    assert "Verified private caches" in result.stdout
     assert result.stdout.splitlines()[-4:] == ["2", "2", "2",
         (tmp_path / site / "CreditPFN/ACTIVE_INPUTS.json").as_posix()]
 
@@ -190,7 +195,7 @@ def test_explicit_runtime_uses_container_branch_without_conda(tmp_path):
                VSC_SCRATCH_NODE=tmp_path.as_posix(),
                CREDITPFN_LEGACY_RUNTIME_COMPARISON="", CREDITPFN_USE_SCRATCH="0",
                SLURM_JOB_ID="123", SLURM_CLUSTER_NAME="mindwell", SLURM_CPUS_PER_TASK="2",
-               CREDITPFN_CACHE_ROOT=(tmp_path / "cache").as_posix(),
+               CREDITPFN_CACHE_ROOT="", HOME=(tmp_path / "home").as_posix(),
                VSC_SCRATCH_GPFS1=(tmp_path / "scratch").as_posix(), VIRTUAL_ENV="")
     result = subprocess.run([bash_path(), "--noprofile", "--norc", "-c",
         'conda() { echo UNEXPECTED_CONDA >&2; return 77; }; source "$1"',
@@ -199,6 +204,98 @@ def test_explicit_runtime_uses_container_branch_without_conda(tmp_path):
     assert result.returncode == 0, result.stderr
     assert "SEALED_BRANCH" in result.stdout
     assert "UNEXPECTED_CONDA" not in result.stderr
+
+
+@pytest.mark.parametrize("drop", ["", "CUDA_CACHE_PATH", "TRITON_CACHE_DIR"])
+def test_container_checks_injected_paths_before_acceptance_and_imports(tmp_path, drop):
+    """Run the actual activation scripts with an offline clean-environment wrapper."""
+    from tests.test_eval_control_sharing import bash_path
+
+    scripts = tmp_path / "scripts/slurm"
+    scripts.mkdir(parents=True)
+    shutil.copy("scripts/slurm/_activate_runtime.sh", scripts)
+    utils = tmp_path / "src/utils"
+    utils.mkdir(parents=True)
+    (utils / "runtime_cache.py").write_text('print("runtime")\n')
+    binary = tmp_path / "runtime/bin/python"
+    binary.parent.mkdir(parents=True)
+    binary.write_text('''#!/usr/bin/env bash
+set -eu
+if [[ "$1" == -IBS ]]; then
+    [[ ",$APPTAINER_BINDPATH," == *,"$CREDITPFN_OWNED_CACHE",* ]] || exit 73
+    # Discard every ordinary variable. Only explicit injection survives.
+    injected=()
+    for key in "${!APPTAINERENV_@}"; do
+        name="${key#APPTAINERENV_}"
+        if [[ "$name" != "$DROP" ]]; then injected+=("$name=${!key}"); fi
+    done
+    exec env -i "SYSTEMROOT=${SYSTEMROOT-}" "${injected[@]}" "$CREDITPFN_SYSTEM_PYTHON" "$@"
+fi
+echo "$*" >> calls.txt
+''', encoding="utf-8", newline="\n")
+    binary.chmod(0o755)
+    home = tmp_path / "home"
+    home.mkdir()
+    env = dict(os.environ, CREDITPFN_RUNTIME_VERSION="sealed", CREDITPFN_LEGACY_RUNTIME_COMPARISON="",
+               CREDITPFN_RUNTIME_ACCEPTANCE="0", CREDITPFN_USE_SCRATCH="0", CREDITPFN_CACHE_ROOT="",
+               VSC_SCRATCH_GPFS1=tmp_path.as_posix(), VSC_SCRATCH_NODE="", VIRTUAL_ENV="",
+               HOME=home.as_posix(), SLURM_JOB_ID="333", SLURM_CLUSTER_NAME="mindwell",
+               APPTAINER_BINDPATH="/site", DROP=drop,
+               CREDITPFN_SYSTEM_PYTHON=sys.executable, APPTAINERENV_CUDA_CACHE_PATH=home.as_posix(),
+               TRITON_CACHE_DIR=home.as_posix(), CUDA_CACHE_PATH=home.as_posix())
+    activator = Path("scripts/slurm/_activate_env.sh").resolve()
+    result = subprocess.run([bash_path(), "--noprofile", "--norc", "-c",
+                             'set -euo pipefail; source "$1"', "test", activator.as_posix()],
+                            cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30)
+    calls = tmp_path / "calls.txt"
+    if drop:
+        assert result.returncode != 0 and drop in result.stderr, result.stderr
+        assert not calls.exists()
+    else:
+        assert result.returncode == 0, result.stderr
+        assert "Verified private caches" in result.stdout
+        assert "runtime_validation require" in calls.read_text()
+        assert "import os,torch" in calls.read_text()
+    assert not list(home.iterdir())
+
+
+def test_training_evaluation_and_pilots_route_before_python():
+    scripts = Path("scripts/slurm")
+    for job in scripts.glob("*.slurm"):
+        source = job.read_text(encoding="utf-8")
+        for body in ("_train_job.sh", "_eval_job.sh"):
+            source = source.replace("source scripts/slurm/" + body, (scripts / body).read_text(encoding="utf-8"))
+        if job.stem in ("runtime_build", "runtime_cpu"):
+            assert "source scripts/slurm/_job_cache.sh" in source
+            continue
+        assert "source scripts/slurm/_activate_env.sh" in source, job
+        before = source.split("source scripts/slurm/_activate_env.sh", 1)[0]
+        before = "\n".join(line for line in before.splitlines() if not line.lstrip().startswith("#"))
+        assert "python " not in before and "python3 " not in before, job
+    gpu = (scripts / "runtime_gpu.slurm").read_text(encoding="utf-8")
+    assert gpu.count("source scripts/slurm/_activate_env.sh") == 2
+
+
+@pytest.mark.parametrize("stage", ["train", "eval"])
+def test_cache_routing_is_part_of_the_source_identity(tmp_path, stage):
+    from src.utils.experiment import code_identity
+
+    route = tmp_path / "scripts/slurm/_job_cache.sh"
+    route.parent.mkdir(parents=True)
+    route.write_text("before")
+    original = code_identity(tmp_path, stage=stage)
+    route.write_text("after")
+    assert code_identity(tmp_path, stage=stage) != original
+
+
+def test_children_cannot_reuse_parent_cache_or_container_overrides(monkeypatch):
+    from src.utils.campaign_launch import submission_environment
+
+    keys = ("CREDITPFN_OWNED_CACHE", "CREDITPFN_CACHE_ROOT", "APPTAINER_BINDPATH",
+            "APPTAINERENV_CUDA_CACHE_PATH", "SINGULARITYENV_TRITON_CACHE_DIR")
+    for key in keys:
+        monkeypatch.setenv(key, "parent")
+    assert not set(keys).intersection(submission_environment())
 
 
 def test_diagnostics_use_gpfs_and_publish_even_on_graceful_interruption(tmp_path, monkeypatch):

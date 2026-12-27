@@ -108,7 +108,7 @@ def submission_environment() -> dict:
     inherited_overrides = {"CREDITPFN_STOP_AFTER_UPDATES", "CREDITPFN_STOP_REQUESTED", "CREDITPFN_STOP_REQUEST_FILE",
                            "CREDITPFN_RUNTIME_ACCEPTANCE", "CREDITPFN_LEGACY_RUNTIME_COMPARISON",
                            "CREDITPFN_EVAL_TASK_INDEX", "CREDITPFN_EVAL_FAMILY",
-                           "CREDITPFN_OWNED_CACHE", "CREDITPFN_ACTIVE_LOG"}
+                           "CREDITPFN_OWNED_CACHE", "CREDITPFN_CACHE_ROOT", "CREDITPFN_ACTIVE_LOG"}
     return {key: value for key, value in os.environ.items()
             if not key.startswith(("SBATCH_", "APPTAINER_", "SINGULARITY_",
                                    "APPTAINERENV_", "SINGULARITYENV_"))

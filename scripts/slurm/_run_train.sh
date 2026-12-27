@@ -10,7 +10,9 @@ run_training_python() {
     # A signal to $! can kill that wrapper without reaching Python. This owned
     # file crosses the container bind boundary and never signals data workers.
     trap 'interrupted=1; : > "$stop_request"' USR1 TERM
-    CREDITPFN_STOP_REQUEST_FILE="$stop_request" python "$@" &
+    CREDITPFN_STOP_REQUEST_FILE="$stop_request" \
+        APPTAINERENV_CREDITPFN_STOP_REQUEST_FILE="$stop_request" \
+        SINGULARITYENV_CREDITPFN_STOP_REQUEST_FILE="$stop_request" python "$@" &
     child=$!
     while :; do
         interrupted=0

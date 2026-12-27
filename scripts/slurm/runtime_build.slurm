@@ -16,4 +16,5 @@ export CREDITPFN_EXPERIMENT=experiment0
 unset CREDITPFN_CONFIG
 source scripts/slurm/_job_log.sh
 start_job_log "runtime_build_${1:?version ID required}"
+source scripts/slurm/_job_cache.sh
 bash scripts/slurm/_build_runtime.sh "${1:?version ID required}" "${2:?recorded interpreter required}" "${3:?Conda executable required}"

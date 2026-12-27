@@ -48,6 +48,8 @@ def test_job_exit_removes_only_a_successful_owned_cache(tmp_path, exit_code):
     (peer / "keep").write_bytes(b"peer")
     env = _env(tmp_path, SLURM_CLUSTER_NAME="mindwell", VSC_SCRATCH_NODE=str(tmp_path / "scratch"),
                CREDITPFN_OWNED_CACHE=str(cache), CREDITPFN_SYSTEM_PYTHON=sys.executable)
+    # Model independent site roots. A cache below DATA or HOME must never be deleted.
+    env.update(VSC_DATA=str(tmp_path / "data"), HOME=str(tmp_path / "home"))
     result = subprocess.run([bash_path(), "-c", f"source scripts/slurm/_job_log.sh; start_job_log cachetest; exit {exit_code}"],
                             cwd=ROOT, env=env)
     assert result.returncode == exit_code

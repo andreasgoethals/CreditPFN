@@ -9,7 +9,11 @@ destination="$project/runtimes/$identifier"
 spec="$repo/output/experiment0/runtime/$identifier"
 [[ ! -e "$destination" && ! -e "$spec" ]] || { echo 'Version already exists; inspect before retrying'; exit 2; }
 module load hpc-container-wrapper/0.4.2
-scratch=$(realpath -e "${VSC_SCRATCH_LUSTRE1:?}")
+case "${SLURM_CLUSTER_NAME:?}" in
+    mindwell) scratch=$(realpath -e "${VSC_SCRATCH_GPFS1:?}") ;;
+    wice) scratch=$(realpath -e "${VSC_SCRATCH_LUSTRE1:?}") ;;
+    *) echo 'Unknown native build filesystem' >&2; exit 2 ;;
+esac
 work=$(mktemp -d "$scratch/creditpfn-runtime-$identifier-XXXXXX")
 echo "Owned build workspace: $work"
 export APPTAINER_TMPDIR="$work/apptainer-tmp" APPTAINER_CACHEDIR="$work/apptainer-cache"

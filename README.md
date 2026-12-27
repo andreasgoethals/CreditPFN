@@ -51,6 +51,12 @@ experiment once its arrays close. It preserves failed attempts alongside complet
 results in [verified snapshots](documentation/UTILITIES.md). The collector leaves
 the selected notebook version unchanged.
 
+Slurm workers give each job a private cache on node-local scratch, with the
+cluster's native scratch as fallback. The selected interpreter checks that these
+paths survived activation and are writable before loading GPU libraries. Successful
+jobs remove their own disposable cache. Restart files and evaluation results stay
+on persistent storage.
+
 The paused study can be inspected from a snapshot alone. A new campaign starts
 with empty live experiment folders under `output/`, a validated runtime and its
 own Experiment 0 evidence. It never imports historical submissions as finished

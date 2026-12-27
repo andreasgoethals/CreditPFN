@@ -46,35 +46,7 @@ if [[ -n "${SLURM_CPUS_PER_TASK:-}" ]]; then
 fi
 
 # --------------------------------------------------------------------------
-# Disposable library caches belong to one job/restart on node-local scratch,
-# with owned native-scratch fallback. Canonical model assets and accepted runtime
-# images stay on PROJECT; DATA holds source and compact evidence, never these caches.
-# Export before activation so child Python processes inherit the same ownership.
-# Successful-job cleanup is installed by _job_log.sh; failed caches are retained.
-# --------------------------------------------------------------------------
-if [[ -n "${SLURM_JOB_ID:-}" ]]; then
-    _cache_helper="${BASH_SOURCE[0]%/*}/../../src/utils/job_cache.py"
-    _CACHE_ROOT=$("${CREDITPFN_SYSTEM_PYTHON:-/usr/bin/python3}" "$_cache_helper" create) || return
-    export CREDITPFN_OWNED_CACHE="$_CACHE_ROOT"
-    echo "Owned disposable job cache: $CREDITPFN_OWNED_CACHE"
-    unset _cache_helper
-elif [[ "${CREDITPFN_USE_SCRATCH:-0}" == 1 ]]; then
-    _CACHE_ROOT="${CREDITPFN_CACHE_ROOT:-${VSC_SCRATCH_NODE:?}/creditpfn-cache-${SLURM_JOB_ID:-local}}"
-else
-    _CACHE_ROOT="${CREDITPFN_CACHE_ROOT:-${VSC_DATA:-$HOME}/.cache/creditpfn}"
-fi
-mkdir -p "${_CACHE_ROOT}" || return
-export XDG_CACHE_HOME="${_CACHE_ROOT}"
-export HF_HOME="${_CACHE_ROOT}/huggingface"
-export TORCH_HOME="${_CACHE_ROOT}/torch"
-export TRITON_CACHE_DIR="${_CACHE_ROOT}/triton"
-export CUDA_CACHE_PATH="${_CACHE_ROOT}/nv"
-export MPLCONFIGDIR="${_CACHE_ROOT}/matplotlib"
-export PIP_CACHE_DIR="${_CACHE_ROOT}/pip"
-# wandb ships with tabicl[finetune]; we never call it, but make sure a stray
-# import can't try to reach the network or write a run dir into HOME.
-export WANDB_MODE="${WANDB_MODE:-disabled}"
-export WANDB_DIR="${_CACHE_ROOT}/wandb"
+source "${BASH_SOURCE[0]%/*}/_job_cache.sh" || return
 
 # --------------------------------------------------------------------------
 # An active virtualenv SHADOWS conda and wins silently.
@@ -160,6 +132,7 @@ _env_is_healthy() {
         echo "  [activate] python (${py:-none}) is NOT inside CONDA_PREFIX (${CONDA_PREFIX:-unset}) — env is broken/empty." >&2
         return 1
     fi
+    _creditpfn_route_caches && _creditpfn_verify_caches python || return 1
     local err
     if ! err=$(python -c "import numpy, torch, omegaconf, tabpfn" 2>&1); then
         echo "  [activate] dependency import failed in env '${CONDA_DEFAULT_ENV:-?}':" >&2

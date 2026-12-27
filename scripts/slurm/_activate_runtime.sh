@@ -12,12 +12,15 @@ case "${SLURM_CLUSTER_NAME:-}" in
 esac
 unset PYTHONPATH VIRTUAL_ENV VIRTUAL_ENV_PROMPT
 export PYTHONNOUSERSITE=1 CW_FORCE_CONDA_ACTIVATE=1
-_native_runtime=$(/usr/bin/python3 -m src.utils.runtime_cache "$_persistent_runtime" "$_runtime_native/CreditPFN/runtimes/$CREDITPFN_RUNTIME_VERSION") || return
+_native_runtime=$("$_creditpfn_system_python" -B -m src.utils.runtime_cache "$_persistent_runtime" "$_runtime_native/CreditPFN/runtimes/$CREDITPFN_RUNTIME_VERSION") || return
+_native_runtime="${_native_runtime%$'\r'}"
 export PATH="$_native_runtime/bin:$PATH"
 hash -r
 # Site wrappers support NVIDIA passthrough through their extra options.
 export APPTAINER_NV=1 SINGULARITY_NV=1
 export CREDITPFN_RUNTIME_ROOT="$_persistent_runtime"
+_creditpfn_route_caches || return
+_creditpfn_verify_caches python || return
 if [[ "${CREDITPFN_RUNTIME_ACCEPTANCE:-0}" != 1 ]]; then
     python -m src.utils.runtime_validation require "$CREDITPFN_RUNTIME_VERSION" >/dev/null || return
 fi
