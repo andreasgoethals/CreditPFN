@@ -14,13 +14,23 @@ unset PYTHONPATH VIRTUAL_ENV VIRTUAL_ENV_PROMPT
 export PYTHONNOUSERSITE=1 CW_FORCE_CONDA_ACTIVATE=1
 _native_runtime=$("$_creditpfn_system_python" -B -m src.utils.runtime_cache "$_persistent_runtime" "$_runtime_native/CreditPFN/runtimes/$CREDITPFN_RUNTIME_VERSION") || return
 _native_runtime="${_native_runtime%$'\r'}"
+# TykkY activates by name (often env1). A user's .condarc can resolve that
+# name on DATA even while the wrapper executes Python from the sealed image.
+# Derive the search path from the link just checked against runtime.json.
+_runtime_python=$(readlink "$_native_runtime/_bin/python") || return
+if [[ ! "$_runtime_python" =~ ^(/[^:]+/miniforge/envs)/[^/]+/bin/+python[0-9.]*$ ]]; then
+    echo 'Unrecognized sealed TykkY Python target' >&2
+    return 2
+fi
+export APPTAINERENV_CONDA_ENVS_PATH="${BASH_REMATCH[1]}" SINGULARITYENV_CONDA_ENVS_PATH="${BASH_REMATCH[1]}"
+unset _runtime_python
 export PATH="$_native_runtime/bin:$PATH"
 hash -r
 # Site wrappers support NVIDIA passthrough through their extra options.
 export APPTAINER_NV=1 SINGULARITY_NV=1
 export CREDITPFN_RUNTIME_ROOT="$_persistent_runtime"
 _creditpfn_route_caches || return
-_creditpfn_verify_caches python || return
+_creditpfn_verify_caches python --sealed || return
 if [[ "${CREDITPFN_RUNTIME_ACCEPTANCE:-0}" != 1 ]]; then
     python -m src.utils.runtime_validation require "$CREDITPFN_RUNTIME_VERSION" >/dev/null || return
 fi

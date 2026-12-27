@@ -135,8 +135,14 @@ def routes(path):
         print(f"{name}={(path / relative).as_posix()}")
 
 
-def verify(path):
+def verify(path, *, sealed=False):
     """Use the host-supplied path, never a container's idea of the desired settings."""
+    if sealed:
+        if not (os.environ.get("APPTAINER_CONTAINER") or os.environ.get("SINGULARITY_CONTAINER")):
+            raise ValueError("Sealed interpreter is outside the runtime container")
+        prefix = os.environ.get("CONDA_PREFIX")
+        if not prefix or Path(prefix).resolve() != Path(sys.prefix).resolve():
+            raise ValueError(f"CONDA_PREFIX {prefix!r} differs from sealed Python {sys.prefix!r}")
     _private(path)
     marker = path / MARKER
     if not marker.is_file() or marker.is_symlink():
@@ -163,13 +169,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("create", "routes", "verify", "clean"))
     parser.add_argument("path", nargs="?", type=Path)
+    parser.add_argument("--sealed", action="store_true", help="Require the container's own Conda activation")
     args = parser.parse_args()
     if args.action == "create":
         print(create().as_posix())
     elif args.path is None:
         parser.error(f"{args.action} requires the exact owned path")
+    elif args.action == "verify":
+        verify(args.path, sealed=args.sealed)
     else:
-        {"routes": routes, "verify": verify, "clean": clean}[args.action](args.path)
+        {"routes": routes, "clean": clean}[args.action](args.path)
 
 
 if __name__ == "__main__":

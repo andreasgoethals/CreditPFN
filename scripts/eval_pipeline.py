@@ -160,13 +160,18 @@ def _build_roster(eval_cfg, train_cfg, track: str):
     manifest_csv = (
         manifests_dir() / f"{train_cfg.run_name}_{track}.csv"
     )
-    trained = load_trained_handles(
-        manifest_csv, track=track,
-        device=str(train_cfg.device),
-        n_estimators=int(eval_cfg.tabpfn_n_estimators),
-        n_estimators_tabicl=n_est_tabicl,
-        **extra_inference,
-    )
+    kind = os.environ.get("CREDITPFN_EVAL_KIND", "all")
+    # CPU controls can start before the first training result. Still validate
+    # any manifest that is present against the prepared training identities.
+    trained = []
+    if kind != "classical" or manifest_csv.exists():
+        trained = load_trained_handles(
+            manifest_csv, track=track,
+            device=str(train_cfg.device),
+            n_estimators=int(eval_cfg.tabpfn_n_estimators),
+            n_estimators_tabicl=n_est_tabicl,
+            **extra_inference,
+        )
     if OmegaConf.select(train_cfg, "experiment.require_plan", default=False):
         from src.utils.prepare_experiment import plan_path, read_plan
         prepared = read_plan(plan_path(str(train_cfg.run_name), track))
@@ -180,7 +185,7 @@ def _build_roster(eval_cfg, train_cfg, track: str):
     # LOUD guard: if every training trial failed, evaluation would silently benchmark a
     # baselines-only roster. Make that state unmissable so a wasted comparison cannot
     # masquerade as a run.
-    if not trained:
+    if not trained and kind != "classical":
         LOGGER.warning(
             "=========================================================\n"
             "NO TRAINED CHECKPOINTS for track=%s — the roster is\n"
@@ -191,7 +196,6 @@ def _build_roster(eval_cfg, train_cfg, track: str):
             track, len(baselines), manifest_csv,
         )
 
-    kind = os.environ.get("CREDITPFN_EVAL_KIND", "all")
     roster = baselines + trained
     if kind == "classical":
         roster = [(h, m) for h, m in roster if h.source == "baseline"]

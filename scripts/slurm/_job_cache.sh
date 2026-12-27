@@ -25,7 +25,7 @@ _creditpfn_route_caches() {
 
 _creditpfn_verify_caches() {
     # Use the selected interpreter, including its actual TykkY/Apptainer entry point.
-    "$1" -IBS "$_creditpfn_cache_helper" verify "$_creditpfn_cache"
+    "$1" -IBS "$_creditpfn_cache_helper" verify "$_creditpfn_cache" "${@:2}"
 }
 
 if [[ -z "${_creditpfn_cache:-}" ]]; then

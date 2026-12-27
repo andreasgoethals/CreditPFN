@@ -161,6 +161,27 @@ def test_missing_inputs_are_prepared_before_skip_fingerprints(tmp_path, monkeypa
     assert module.run() == 0
 
 
+@pytest.mark.parametrize("kind", ["classical", "foundation", "all"])
+def test_missing_training_manifest_warning_depends_on_requested_comparison(
+        tmp_path, monkeypatch, caplog, kind):
+    from omegaconf import OmegaConf
+    from scripts import eval_pipeline
+
+    cfg = OmegaConf.create(dict(run_name="reference", device="cpu", train=dict(retention_panel="none"),
+                                tunable=dict(classifier_base_paths=[])))
+    eval_cfg = OmegaConf.create(dict(baselines=dict(enabled=[]), tabpfn_n_estimators=2))
+    monkeypatch.setenv("CREDITPFN_EVAL_KIND", kind)
+    monkeypatch.delenv("CREDITPFN_EVAL_FAMILY", raising=False)
+    monkeypatch.setattr("src.train.corpus.split_from_cfg", lambda *a, **kw: NS(train=[], test=[]))
+    control = NS(name="logreg", source="baseline", base_path=None)
+    monkeypatch.setattr("src.model.build_baselines", lambda **kw: [(control, None)])
+    monkeypatch.setattr(eval_pipeline, "manifests_dir", lambda: tmp_path)
+    roster, _, _ = eval_pipeline._build_roster(eval_cfg, cfg, "pd")
+    assert len(roster) == (0 if kind == "foundation" else 1)
+    for warning in ("training manifest not found", "NO TRAINED CHECKPOINTS"):
+        assert (warning in caplog.text) == (kind != "classical")
+
+
 @pytest.mark.parametrize("family", ["tabpfn", "tabicl"])
 @pytest.mark.parametrize("kind", ["all", "foundation", "classical"])
 @pytest.mark.parametrize("identity", ["planned", "foreign", None])

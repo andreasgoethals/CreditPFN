@@ -206,7 +206,7 @@ def test_explicit_runtime_uses_container_branch_without_conda(tmp_path):
     assert "UNEXPECTED_CONDA" not in result.stderr
 
 
-@pytest.mark.parametrize("drop", ["", "CUDA_CACHE_PATH", "TRITON_CACHE_DIR"])
+@pytest.mark.parametrize("drop", ["", "CUDA_CACHE_PATH", "TRITON_CACHE_DIR", "CONDA_PREFIX"])
 def test_container_checks_injected_paths_before_acceptance_and_imports(tmp_path, drop):
     """Run the actual activation scripts with an offline clean-environment wrapper."""
     from tests.test_eval_control_sharing import bash_path
@@ -223,8 +223,12 @@ def test_container_checks_injected_paths_before_acceptance_and_imports(tmp_path,
 set -eu
 if [[ "$1" == -IBS ]]; then
     [[ ",$APPTAINER_BINDPATH," == *,"$CREDITPFN_OWNED_CACHE",* ]] || exit 73
+    [[ "$APPTAINERENV_CONDA_ENVS_PATH" == /LOCAL_TYKKY_test/miniforge/envs ]] || exit 74
+    [[ "$SINGULARITYENV_CONDA_ENVS_PATH" == "$APPTAINERENV_CONDA_ENVS_PATH" ]] || exit 75
     # Discard every ordinary variable. Only explicit injection survives.
-    injected=()
+    prefix=$("$CREDITPFN_SYSTEM_PYTHON" -IBS -c 'import sys; print(sys.prefix, end="")')
+    if [[ "$DROP" == CONDA_PREFIX ]]; then prefix=/host/envs/env1; fi
+    injected=("APPTAINER_CONTAINER=/test.sif" "CONDA_PREFIX=$prefix")
     for key in "${!APPTAINERENV_@}"; do
         name="${key#APPTAINERENV_}"
         if [[ "$name" != "$DROP" ]]; then injected+=("$name=${!key}"); fi
@@ -240,12 +244,15 @@ echo "$*" >> calls.txt
                CREDITPFN_RUNTIME_ACCEPTANCE="0", CREDITPFN_USE_SCRATCH="0", CREDITPFN_CACHE_ROOT="",
                VSC_SCRATCH_GPFS1=tmp_path.as_posix(), VSC_SCRATCH_NODE="", VIRTUAL_ENV="",
                HOME=home.as_posix(), SLURM_JOB_ID="333", SLURM_CLUSTER_NAME="mindwell",
-               APPTAINER_BINDPATH="/site", DROP=drop,
+               APPTAINER_BINDPATH="/site", DROP=drop, APPTAINERENV_CONDA_ENVS_PATH="/host/envs",
                CREDITPFN_SYSTEM_PYTHON=sys.executable, APPTAINERENV_CUDA_CACHE_PATH=home.as_posix(),
                TRITON_CACHE_DIR=home.as_posix(), CUDA_CACHE_PATH=home.as_posix())
     activator = Path("scripts/slurm/_activate_env.sh").resolve()
     result = subprocess.run([bash_path(), "--noprofile", "--norc", "-c",
-                             'set -euo pipefail; source "$1"', "test", activator.as_posix()],
+                             'set -euo pipefail; '
+                             'readlink() { [[ "$1" == runtime/_bin/python ]] || return 1; '
+                             'echo /LOCAL_TYKKY_test/miniforge/envs/env1/bin//python; }; '
+                             'source "$1"', "test", activator.as_posix()],
                             cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30)
     calls = tmp_path / "calls.txt"
     if drop:

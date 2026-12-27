@@ -53,8 +53,10 @@ the selected notebook version unchanged.
 
 Slurm workers give each job a private cache on node-local scratch, with the
 cluster's native scratch as fallback. The selected interpreter checks that these
-paths survived activation and are writable before loading GPU libraries. Successful
-jobs remove their own disposable cache. Restart files and evaluation results stay
+paths survived activation and are writable before loading GPU libraries. The
+sealed launcher also checks that Conda selected the image's Python environment
+even when a host environment shares its name. Successful jobs remove their
+own disposable cache. Restart files and evaluation results stay
 on persistent storage.
 
 The paused study can be inspected from a snapshot alone. A new campaign starts
